@@ -1,0 +1,26 @@
+{
+  "name": "yolov8n",
+  "model_zoo": {
+    "repository": "https://github.com/airockchip/rknn_model_zoo",
+    "tag": "v2.3.0",
+    "commit": "c918ec6579494947e4e3b13816ae427d4270085f"
+  },
+  "onnx": {
+    "path": "assets/models/yolov8n.onnx",
+    "download_url": "https://ftrg.zbox.filez.com/v2/delivery/data/95f00b0fc900458ba134f8b180b3f7a1/examples/yolov8/yolov8n.onnx",
+    "sha256": "0c8716701f471067932b797eeb67c8e5db47c693c2557c881d7679ec12e21bc5"
+  },
+  "test_image": {
+    "path": "assets/test-images/bus.jpg",
+    "download_url": "https://raw.githubusercontent.com/airockchip/rknn_model_zoo/v2.3.0/examples/yolov8/model/bus.jpg",
+    "sha256": "fb4914d123d97c440cd127ef0e98d4bdc68cd88e2683657528928b4a34014e16"
+  },
+  "rknn": {
+    "path": "assets/models/yolov8n_fp.rknn",
+    "sha256": "2e228e907ede9b956ed0eeb600ae51875fbb57aaa7753674b410e5d5ca31a87c",
+    "toolkit2_version": "2.3.0",
+    "target_platform": "rk3588",
+    "dtype": "fp",
+    "conversion_script": "tools/convert_yolov8.py"
+  }
+}

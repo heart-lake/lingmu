@@ -1,0 +1,151 @@
+cmake_minimum_required(VERSION 3.16)
+project(lingmu VERSION 0.1.0 LANGUAGES C CXX)
+
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+# 子模块由 Git 固定版本；配置和构建时不自动下载依赖。
+find_package(CycloneDDS 11.0.1 EXACT CONFIG REQUIRED)
+find_package(CycloneDDS-CXX 11.0.1 EXACT CONFIG REQUIRED)
+find_package(Threads REQUIRED)
+find_package(spdlog CONFIG REQUIRED)
+
+add_library(lingmu_logging STATIC src/common/logging.cpp)
+target_include_directories(lingmu_logging PUBLIC src/common)
+target_link_libraries(lingmu_logging PUBLIC spdlog::spdlog)
+target_compile_options(lingmu_logging PRIVATE -Wall -Wextra -Wpedantic)
+
+idlcxx_generate(
+    TARGET lingmu_messages
+    FILES
+        interfaces/DetectionResult.idl
+        interfaces/FrameDescriptor.idl
+)
+
+add_library(shared_frame_buffer STATIC src/common/shared_frame_buffer.cpp)
+target_include_directories(shared_frame_buffer PUBLIC src/common)
+target_link_libraries(shared_frame_buffer
+    PUBLIC lingmu_messages CycloneDDS-CXX::ddscxx
+    PRIVATE lingmu_logging Threads::Threads rt
+)
+target_compile_options(shared_frame_buffer PRIVATE -Wall -Wextra -Wpedantic)
+
+if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/json/CMakeLists.txt")
+    message(FATAL_ERROR
+        "Missing third_party/json. "
+        "Run: git submodule update --init --recursive")
+endif()
+set(JSON_BuildTests OFF CACHE BOOL "Build nlohmann/json tests")
+set(JSON_Install OFF CACHE BOOL "Install nlohmann/json")
+add_subdirectory(third_party/json EXCLUDE_FROM_ALL)
+
+add_executable(tracker
+    src/tracker/main.cpp
+    src/tracker/dds_detection_subscriber.cpp
+    src/tracker/gimbal.cpp
+    src/tracker/tracker_controller.cpp
+    src/tracker/tracker_config.cpp
+)
+target_link_libraries(tracker PRIVATE
+    lingmu_messages
+    CycloneDDS-CXX::ddscxx
+    nlohmann_json::nlohmann_json
+    lingmu_logging
+)
+target_compile_options(tracker PRIVATE -Wall -Wextra -Wpedantic)
+
+if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/mpp/CMakeLists.txt")
+    message(FATAL_ERROR
+        "Missing third_party/mpp. Run: git submodule update --init --recursive")
+endif()
+set(BUILD_TEST OFF CACHE BOOL "Build Rockchip MPP tests" FORCE)
+add_subdirectory(third_party/mpp EXCLUDE_FROM_ALL)
+
+add_library(RGA::RGA SHARED IMPORTED)
+set(RGA_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/third_party/librga")
+set_target_properties(RGA::RGA PROPERTIES
+    IMPORTED_LOCATION
+        "${RGA_ROOT}/libs/Linux/gcc-aarch64/librga.so"
+    INTERFACE_INCLUDE_DIRECTORIES
+        "${RGA_ROOT}/include"
+)
+
+add_library(rga_unit STATIC src/common/rga_unit.cpp)
+target_include_directories(rga_unit PUBLIC src/common)
+target_link_libraries(rga_unit PUBLIC RGA::RGA PRIVATE lingmu_logging)
+target_compile_options(rga_unit PRIVATE -Wall -Wextra -Wpedantic)
+
+add_library(RKNN::Runtime SHARED IMPORTED)
+set(RKNN_ROOT
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/rknn-toolkit2/rknpu2"
+)
+set(RKNN_RUNTIME_DIR "${RKNN_ROOT}/runtime/Linux/librknn_api")
+set_target_properties(RKNN::Runtime PROPERTIES
+    IMPORTED_LOCATION
+        "${RKNN_RUNTIME_DIR}/aarch64/librknnrt.so"
+    INTERFACE_INCLUDE_DIRECTORIES
+        "${RKNN_RUNTIME_DIR}/include"
+)
+
+add_executable(detector)
+file(GLOB DETECTOR_SOURCES CONFIGURE_DEPENDS "src/detector/*.cpp")
+target_sources(detector PRIVATE ${DETECTOR_SOURCES})
+target_include_directories(detector SYSTEM PRIVATE
+    "${RKNN_ROOT}/examples/3rdparty/stb"
+)
+target_link_libraries(detector PRIVATE
+    lingmu_logging
+    RKNN::Runtime
+    rga_unit
+    nlohmann_json::nlohmann_json
+    lingmu_messages
+    shared_frame_buffer
+    CycloneDDS-CXX::ddscxx
+)
+target_compile_options(detector PRIVATE -Wall -Wextra -Wpedantic)
+
+add_executable(video)
+file(GLOB VIDEO_SOURCES CONFIGURE_DEPENDS "src/video/*.cpp")
+target_sources(video PRIVATE ${VIDEO_SOURCES})
+target_include_directories(video SYSTEM PRIVATE third_party/mpp/inc)
+target_link_libraries(video PRIVATE
+    lingmu_logging
+    nlohmann_json::nlohmann_json
+    rockchip_mpp
+    rga_unit
+    shared_frame_buffer
+    CycloneDDS-CXX::ddscxx
+)
+set_target_properties(video PROPERTIES CXX_EXTENSIONS OFF)
+target_compile_options(video PRIVATE -Wall -Wextra -Wpedantic)
+
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(shared_frame_buffer_test tests/shared_frame_buffer_test.cpp)
+    target_link_libraries(shared_frame_buffer_test PRIVATE
+        shared_frame_buffer lingmu_logging
+    )
+    target_compile_options(shared_frame_buffer_test PRIVATE
+        -Wall -Wextra -Wpedantic
+    )
+    add_test(NAME shared_frame_buffer COMMAND shared_frame_buffer_test)
+    set_tests_properties(shared_frame_buffer PROPERTIES TIMEOUT 30)
+
+    add_executable(yolov8_postprocess_test
+        tests/yolov8_postprocess_test.cpp
+        src/detector/yolov8_postprocess.cpp
+    )
+    target_include_directories(yolov8_postprocess_test PRIVATE
+        src/detector src/common
+    )
+    target_link_libraries(yolov8_postprocess_test PRIVATE
+        RKNN::Runtime lingmu_logging
+    )
+    target_compile_options(yolov8_postprocess_test PRIVATE
+        -Wall -Wextra -Wpedantic
+    )
+    add_test(NAME yolov8_postprocess COMMAND yolov8_postprocess_test)
+endif()

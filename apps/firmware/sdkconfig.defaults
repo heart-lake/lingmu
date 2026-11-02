@@ -1,0 +1,10 @@
+CONFIG_IDF_TARGET="esp32c3"
+
+## @brief 通过芯片内置 USB Serial/JTAG 接口输出开发日志。
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+
+## @brief 将定时器中断、停止操作及 GPIO 写入放在内部内存，供 Flash 缓存关闭时使用。
+# @note 应用的中断回调和相位表也分别位于内部指令内存和数据内存。
+CONFIG_GPTIMER_ISR_CACHE_SAFE=y
+CONFIG_GPTIMER_CTRL_FUNC_IN_IRAM=y
+CONFIG_GPIO_CTRL_FUNC_IN_IRAM=y

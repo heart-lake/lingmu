@@ -1,0 +1,21 @@
+{
+  "control_period_ms": 20,
+  "detection_timeout_ms": 200,
+  "manual_timeout_ms": 100,
+  "gimbal": {
+    "device": "/dev/ttyS0",
+    "baud_rate": 115200,
+    "status_timeout_ms": 200,
+    "reconnect_interval_ms": 500
+  },
+  "pan": {
+    "kp": 0.1,
+    "deadzone_pixels": 5,
+    "max_speed_deg_s": 10
+  },
+  "tilt": {
+    "kp": 0.2,
+    "deadzone_pixels": 5,
+    "max_speed_deg_s": 8
+  }
+}

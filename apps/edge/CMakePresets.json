@@ -1,0 +1,31 @@
+{
+  "version": 3,
+  "configurePresets": [
+    {
+      "name": "debug_config",
+      "generator": "Unix Makefiles",
+      "binaryDir": "${sourceDir}/build/lingmu",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_PREFIX_PATH": "${sourceDir}/build/deps",
+        "BUILD_TESTING": true
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "debug_build",
+      "configurePreset": "debug_config",
+      "jobs": 8
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "debug_test",
+      "configurePreset": "debug_config",
+      "output": {
+        "outputOnFailure": true
+      }
+    }
+  ]
+}

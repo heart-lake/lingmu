@@ -1,0 +1,18 @@
+[submodule "third_party/mpp"]
+	path = apps/edge/third_party/mpp
+	url = https://github.com/rockchip-linux/mpp.git
+[submodule "third_party/json"]
+	path = apps/edge/third_party/json
+	url = https://github.com/nlohmann/json.git
+[submodule "third_party/librga"]
+	path = apps/edge/third_party/librga
+	url = https://github.com/airockchip/librga.git
+[submodule "third_party/rknn-toolkit2"]
+	path = apps/edge/third_party/rknn-toolkit2
+	url = https://github.com/airockchip/rknn-toolkit2.git
+[submodule "third_party/cyclonedds"]
+	path = apps/edge/third_party/cyclonedds
+	url = https://github.com/eclipse-cyclonedds/cyclonedds.git
+[submodule "third_party/cyclonedds-cxx"]
+	path = apps/edge/third_party/cyclonedds-cxx
+	url = https://github.com/eclipse-cyclonedds/cyclonedds-cxx.git

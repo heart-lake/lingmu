@@ -1,0 +1,16 @@
+CompileFlags:
+  CompilationDatabase: build
+  ## @brief 配合 clangd 的 --query-driver，从项目 GCC 获取基础头文件。
+  BuiltinHeaders: QueryDriver
+  ## @brief 移除 clangd 不支持的 GCC 参数，仅影响编辑器分析。
+  Remove:
+    - -fno-shrink-wrap
+    - -fstrict-volatile-bitfields
+    - -fno-tree-switch-conversion
+    - -fzero-init-padding-bits=*
+    - -fno-malloc-dce
+    - -mtune=*
+
+## @brief 关闭未直接使用头文件的警告。
+Diagnostics:
+  UnusedIncludes: None

@@ -1,0 +1,116 @@
+#include "dds_frame_publisher.h"
+#include "logging.h"
+#include "mpp_encoder.h"
+#include "rga_unit.h"
+#include "shared_frame_buffer.h"
+#include "video_config.h"
+#include "v4l2_capture.h"
+
+#include <atomic>
+#include <cerrno>
+#include <csignal>
+#include <exception>
+#include <filesystem>
+#include <fstream>
+#include <spdlog/spdlog.h>
+#include <system_error>
+
+namespace {
+
+// MPP 会启动内部线程，信号处理器与主线程需要安全地共享停止标志。
+std::atomic_bool stop_requested{false};
+static_assert(std::atomic_bool::is_always_lock_free,
+              "signal handling requires a lock-free stop flag");
+
+void request_stop(int) { stop_requested.store(true); }
+
+void install_stop_handlers() {
+    struct sigaction action{};
+    action.sa_handler = request_stop;
+    ::sigemptyset(&action.sa_mask);
+    if (::sigaction(SIGINT, &action, nullptr) < 0 || ::sigaction(SIGTERM, &action, nullptr) < 0)
+        throw std::system_error(errno, std::generic_category(), "sigaction");
+}
+
+int run() {
+    spdlog::info("Video starting");
+    install_stop_handlers();
+    const auto config = lingmu::VideoConfig::load("config/video.json");
+    spdlog::info("Configuration loaded from config/video.json");
+    config.log_info();
+    auto shared_frames = lingmu::SharedFrameBuffer::create(config.shared_memory_name,
+        config.shared_memory_slots, config.width, config.height);
+    lingmu::DDSFramePublisher frame_publisher;
+    frame_publisher.log_info();
+    lingmu::V4l2Capture camera(config.device);
+    spdlog::info("Camera opened: {}", config.device);
+    const auto capability = camera.query_capabilities();
+    camera.log_capabilities(capability);
+    const auto settings = camera.configure(config);
+    settings.log_info();
+    lingmu::RGAUnit rga(config.width, config.height, config.rotation);
+    rga.log_info();
+    lingmu::MppEncoder encoder(config);
+    encoder.log_info();
+    camera.prepare_buffers(config.buffers);
+    camera.log_buffers();
+
+    const auto output_directory = std::filesystem::path(config.output).parent_path();
+    if (!output_directory.empty()) std::filesystem::create_directories(output_directory);
+    std::ofstream output;
+    output.exceptions(std::ios::failbit | std::ios::badbit);
+    output.open(config.output, std::ios::binary | std::ios::trunc);
+    encoder.write_header(output);
+    camera.start();
+    spdlog::info("Recording H.264 and publishing shared frames; press Ctrl+C to stop.");
+    std::uint64_t frame_id = 0;
+    std::uint64_t encoded = 0;
+    std::uint64_t shared = 0;
+    try {
+        while (!stop_requested.load() && (config.frames == 0 || encoded < config.frames)) {
+            const auto frame = camera.dequeue_frame();
+            ++frame_id;
+            // timeval 的秒和微秒合并成微秒；保留驱动提供的原始采集时间。
+            const auto capture_timestamp_us =
+                std::int64_t(frame.timestamp.tv_sec) * 1000000 + frame.timestamp.tv_usec;
+            rga.copy_frame(camera.frame_data(frame.index));
+            camera.queue_frame(frame.index);
+            rga.rotate();
+            const auto descriptor = shared_frames.try_write(frame_id, capture_timestamp_us,
+                rga.data(), rga.size());
+            if (descriptor) {
+                frame_publisher.publish(*descriptor);
+                ++shared;
+            }
+            encoder.copy_frame(rga.data());
+            encoder.encode(output);
+            ++encoded;
+        }
+    } catch (const std::system_error& error) {
+        // 停止信号打断采集时，仍需完成编码器收尾和文件关闭。
+        if (!stop_requested.load() || error.code().value() != EINTR)
+            throw;
+    }
+    encoder.finish(output);
+    output.close();
+    spdlog::info("Recording complete: encoded={}, shared={}, output={}",
+                 encoded, shared, config.output);
+    return 0;
+}
+
+}  // namespace
+
+int main() {
+    int exit_code = 0;
+    try {
+        lingmu::init_logging("video");
+        exit_code = run();
+    } catch (const std::exception& error) {
+        spdlog::error("{}", error.what());
+        exit_code = 1;
+    }
+    // run() 的业务对象已释放；先提交最终刷新，再等待日志线程结束。
+    spdlog::default_logger()->flush();
+    spdlog::shutdown();
+    return exit_code;
+}
