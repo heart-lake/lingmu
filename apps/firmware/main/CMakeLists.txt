@@ -7,5 +7,5 @@ endif()
 
 idf_component_register(
     SRCS ${component_sources}
-    PRIV_REQUIRES esp_driver_gpio esp_driver_gptimer freertos log
+    PRIV_REQUIRES esp_driver_gpio esp_driver_gptimer esp_driver_uart esp_timer freertos log
 )

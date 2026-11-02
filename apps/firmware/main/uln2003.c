@@ -99,7 +99,7 @@ esp_err_t uln2003_init(uln2003_motor_t *motor, const gpio_num_t inputs[4])
     return error;
 }
 
-esp_err_t uln2003_hold(uln2003_motor_t *motor)
+esp_err_t IRAM_ATTR uln2003_hold(uln2003_motor_t *motor)
 {
     if (motor == NULL || !motor->initialized)
         return ESP_ERR_INVALID_STATE;

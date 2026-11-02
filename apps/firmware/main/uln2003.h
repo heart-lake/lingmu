@@ -41,6 +41,8 @@ esp_err_t uln2003_init(uln2003_motor_t *motor, const gpio_num_t inputs[4]);
  * @retval ESP_ERR_INVALID_STATE 指针为空或尚未初始化。
  * @return 其他错误码表示底层 GPIO 操作失败。
  * @note 首次通电可能产生对齐位移，该位移未经测量，不计入累计步数。
+ *       可在中断中调用；缓存关闭时须启用 CONFIG_GPIO_CTRL_FUNC_IN_IRAM，
+ *       并保证电机状态位于内部 RAM，与 uln2003_step() 相同。
  */
 esp_err_t uln2003_hold(uln2003_motor_t *motor);
 
