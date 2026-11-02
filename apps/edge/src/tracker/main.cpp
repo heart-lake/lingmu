@@ -128,14 +128,9 @@ int run() {
                          velocity.tilt_deg_s, updates, actual_hz,
                          gimbal.status().ready, detections_received,
                          detections_accepted);
-            const auto execution = gimbal.status().execution;
-            if (execution)
-                spdlog::info("Gimbal execution: session_id={}, "
-                             "last_accepted={}, state={}, reason={}",
-                             execution->session_id,
-                             execution->last_accepted_sequence,
-                             static_cast<unsigned>(execution->state),
-                             static_cast<unsigned>(execution->reason));
+            const auto heart = gimbal.status().heart;
+            if (heart)
+                spdlog::info("Gimbal heart: state={}", static_cast<unsigned>(*heart));
             last_status_us = now_us;
             status_updates = 0;
         }

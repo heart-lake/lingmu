@@ -31,12 +31,14 @@ static DRAM_ATTR portMUX_TYPE command_lock = portMUX_INITIALIZER_UNLOCKED;
 static DRAM_ATTR int target_rates_milli[2]; ///< 千分之一全步/秒，保留低速换算精度。
 static DRAM_ATTR int64_t deadline_us;
 static DRAM_ATTR esp_err_t motion_error;
+static DRAM_ATTR serial_heart_state_t heart_state = SERIAL_HEART_WAITING;
 static bool initialized;
 
 /** @brief 关闭两轴输出；错误后不再接纳运动，需复位排查。 */
 static void IRAM_ATTR latch_fault(esp_err_t error)
 {
     motion_error = error;
+    heart_state = SERIAL_HEART_FAULT;
     target_rates_milli[0] = target_rates_milli[1] = 0;
     for (size_t axis = 0; axis < 2; ++axis)
         (void)uln2003_release(&axes[axis].motor);
@@ -80,8 +82,11 @@ static bool IRAM_ATTR on_motor_alarm(gptimer_handle_t timer,
     const int64_t now = esp_timer_get_time();
     portENTER_CRITICAL_ISR(&command_lock);
     if (motion_error == ESP_OK) {
-        if (now >= deadline_us)
+        if ((heart_state == SERIAL_HEART_ACTIVE || heart_state == SERIAL_HEART_ZERO) &&
+            now >= deadline_us) {
             target_rates_milli[0] = target_rates_milli[1] = 0;
+            heart_state = SERIAL_HEART_TIMEOUT;
+        }
         for (size_t axis = 0; axis < 2; ++axis) {
             const esp_err_t error = tick_axis(&axes[axis], target_rates_milli[axis], now);
             if (error != ESP_OK) {
@@ -115,13 +120,34 @@ esp_err_t motor_control_set_velocity(int32_t pan_mdeg_s, int32_t tilt_mdeg_s)
     if (!initialized)
         error = ESP_ERR_INVALID_STATE;
     if (error == ESP_OK) {
-        /** 水平轴按当前接线反转相序，使文本测试正值顺时针、负值逆时针。 */
+        /** 保留 T6 实测方向；与最终图像纠偏坐标的对应关系在板端联调核对。 */
         target_rates_milli[0] = -pan_rate;
         target_rates_milli[1] = tilt_rate;
         deadline_us = esp_timer_get_time() + MOTOR_COMMAND_TIMEOUT_US;
+        heart_state = pan_mdeg_s != 0 || tilt_mdeg_s != 0
+                          ? SERIAL_HEART_ACTIVE : SERIAL_HEART_ZERO;
     }
     portEXIT_CRITICAL(&command_lock);
     return error;
+}
+
+serial_heart_state_t motor_control_state(void)
+{
+    portENTER_CRITICAL(&command_lock);
+    const serial_heart_state_t state = initialized && motion_error == ESP_OK
+                                          ? heart_state : SERIAL_HEART_FAULT;
+    portEXIT_CRITICAL(&command_lock);
+    return state;
+}
+
+void motor_control_receive_error(void)
+{
+    portENTER_CRITICAL(&command_lock);
+    if (initialized && motion_error == ESP_OK) {
+        target_rates_milli[0] = target_rates_milli[1] = 0;
+        heart_state = SERIAL_HEART_RX_ERROR;
+    }
+    portEXIT_CRITICAL(&command_lock);
 }
 
 esp_err_t motor_control_init(void)

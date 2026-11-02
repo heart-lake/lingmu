@@ -1,14 +1,15 @@
 /** @file motor_control.h
- * @brief 双轴测试控制；初始化和设置命令只由主任务调用。
+ * @brief 双轴角速度控制；初始化和设置命令只由主任务调用。
  */
 #pragma once
 
 #include <stdint.h>
 
 #include "esp_err.h"
+#include "serial_protocol.h"
 
-/** @brief 有效测试命令的最长保持时间，使用独立于串口任务的定时器检查。 */
-#define MOTOR_COMMAND_TIMEOUT_US 3000000
+/** @brief command 的最长保持时间，由独立于串口任务的定时器检查。 */
+#define MOTOR_COMMAND_TIMEOUT_US 100000
 
 /**
  * @brief 云台每圈全步数；按 28BYJ48 双相全步、标称 64:1 内置减速及输出轴直连取理论值。
@@ -42,3 +43,9 @@ esp_err_t motor_control_init(void);
  * @return 其他错误为已锁定的 GPIO 故障；需检查后复位，普通命令不能解除。
  */
 esp_err_t motor_control_set_velocity(int32_t pan_mdeg_s, int32_t tilt_mdeg_s);
+
+/** @brief 原子读取控制监督状态供 heart 使用；未初始化成功或已锁定故障时返回 FAULT。 */
+serial_heart_state_t motor_control_state(void);
+
+/** @brief UART 接收异常时立即清零目标并保留相位；下一合法 command 可恢复，GPIO 故障仍锁定。 */
+void motor_control_receive_error(void);

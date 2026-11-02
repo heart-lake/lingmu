@@ -1,49 +1,18 @@
-/**
- * @file main.c
- * @brief UART0 文本命令控制双轴；USB Serial/JTAG 保留为开发日志接口。
+/** @file main.c
+ * @brief UART0 收 command、发 heart；USB Serial/JTAG 输出开发日志。
  */
-#include <stdio.h>
-#include <string.h>
-#include <inttypes.h>
-
 #include "driver/uart.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "motor_control.h"
-#include "text_command.h"
+#include "serial_protocol.h"
 
 static const char *TAG = "firmware";
 static const uart_port_t CONTROL_UART = UART_NUM_0;
 
-/** @brief 回应仅表示软件接纳情况，不能证明电机实际运动。 */
-static void send_reply(const char *reply)
-{
-    (void)uart_write_bytes(CONTROL_UART, reply, strlen(reply));
-}
-
-/** @brief 将内部千分之一度/秒格式化为带三位小数的度/秒文本。 */
-static void format_angular_speed(char *buffer, size_t size, int32_t speed_mdeg_s)
-{
-    const uint32_t magnitude = speed_mdeg_s < 0
-                                   ? (uint32_t)-(int64_t)speed_mdeg_s
-                                   : (uint32_t)speed_mdeg_s;
-    (void)snprintf(buffer, size, "%s%" PRIu32 ".%03" PRIu32,
-                   speed_mdeg_s < 0 ? "-" : "", magnitude / 1000U, magnitude % 1000U);
-}
-
-/** @brief 越界时返回由当前两轴每圈步数计算的角速度上限。 */
-static void send_speed_range(void)
-{
-    char pan_limit[24], tilt_limit[24], reply[128];
-    format_angular_speed(pan_limit, sizeof(pan_limit), MOTOR_PAN_MAX_MDEG_S);
-    format_angular_speed(tilt_limit, sizeof(tilt_limit), MOTOR_TILT_MAX_MDEG_S);
-    (void)snprintf(reply, sizeof(reply), "ERR range: pan +/- %s, tilt +/- %s deg/s\r\n",
-                   pan_limit, tilt_limit);
-    send_reply(reply);
-}
-
-/** @brief 初始化 115200、8N1、无流控的独立测试串口与接收事件队列。 */
+/** @brief 保持 115200、8N1、无流控；TX 不启用积压队列，由非阻塞 FIFO 写入发送 heart。 */
 static esp_err_t init_uart(QueueHandle_t *events)
 {
     const uart_config_t config = {
@@ -62,76 +31,104 @@ static esp_err_t init_uart(QueueHandle_t *events)
                          UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
     if (error != ESP_OK)
         return error;
-    return uart_driver_install(CONTROL_UART, 1024, 256, 16, events, 0);
+    return uart_driver_install(CONTROL_UART, 1024, 0, 16, events, 0);
 }
 
-/** @brief 逐字节组帧，完整合法行才提交两轴目标。 */
-static void receive_data(text_command_parser_t *parser, size_t count)
+/** @brief 读取当前有限批次，在所有完整合法 command 中只提交最后一条。 */
+static void receive_commands(serial_command_parser_t *parser)
 {
+    static const int32_t limits[2] = {MOTOR_PAN_MAX_MDEG_S, MOTOR_TILT_MAX_MDEG_S};
+    size_t available = 0;
+    if (uart_get_buffered_data_len(CONTROL_UART, &available) != ESP_OK)
+        return;
+    if (available > 1024)
+        available = 1024;
+    bool received_command = false;
+    int32_t latest[2] = {0};
     uint8_t bytes[64];
-    while (count != 0) {
-        const size_t wanted = count < sizeof(bytes) ? count : sizeof(bytes);
+    while (available != 0) {
+        const size_t wanted = available < sizeof(bytes) ? available : sizeof(bytes);
         const int received = uart_read_bytes(CONTROL_UART, bytes, wanted, 0);
         if (received <= 0)
             break;
-        count -= (size_t)received;
-        for (int index = 0; index < received; ++index) {
-            int32_t speeds_mdeg_s[2];
-            const text_command_result_t result = text_command_feed(parser, bytes[index], speeds_mdeg_s);
-            if (result == TEXT_COMMAND_INVALID) {
-                send_reply("ERR expected two deg/s values, up to 3 decimals\r\n");
-                continue;
-            }
-            if (result != TEXT_COMMAND_VALID)
-                continue;
-            const esp_err_t error = motor_control_set_velocity(speeds_mdeg_s[0], speeds_mdeg_s[1]);
-            if (error == ESP_ERR_INVALID_ARG) {
-                send_speed_range();
-                continue;
-            }
-            if (error != ESP_OK) {
-                send_reply("ERR motor fault; reset required\r\n");
-                ESP_LOGE(TAG, "Command rejected: %s", esp_err_to_name(error));
-                continue;
-            }
-            char pan[24], tilt[24], reply[80];
-            format_angular_speed(pan, sizeof(pan), speeds_mdeg_s[0]);
-            format_angular_speed(tilt, sizeof(tilt), speeds_mdeg_s[1]);
-            (void)snprintf(reply, sizeof(reply), "OK %s %s deg/s\r\n", pan, tilt);
-            send_reply(reply);
-        }
+        available -= (size_t)received;
+        const int64_t now = esp_timer_get_time();
+        (void)serial_command_expire(parser, now);
+        for (int index = 0; index < received; ++index)
+            if (serial_command_feed(parser, bytes[index], now, limits, latest))
+                received_command = true;
+    }
+    if (received_command)
+        (void)motor_control_set_velocity(latest[0], latest[1]);
+}
+
+/** @brief UART 接收异常不再信任剩余字节，立即通知执行端停止，再清空候选和缓存。 */
+static void receive_error(serial_command_parser_t *parser)
+{
+    motor_control_receive_error();
+    (void)uart_flush_input(CONTROL_UART);
+    serial_command_reset(parser, esp_timer_get_time());
+}
+
+/** @brief 每次最多保留一个 heart，部分发送时先完成；不逐条回复 command。 */
+static void send_heart(int64_t now)
+{
+    static uint8_t bytes[SERIAL_HEART_SIZE];
+    static size_t offset = SERIAL_HEART_SIZE;
+    static int64_t last_heart = -1;
+    static bool error_logged;
+    if (offset == SERIAL_HEART_SIZE &&
+        (last_heart < 0 || now - last_heart >= SERIAL_HEART_PERIOD_US)) {
+        serial_heart_encode(motor_control_state(), bytes);
+        offset = 0;
+        last_heart = now;
+    }
+    if (offset == SERIAL_HEART_SIZE)
+        return;
+    const int written = uart_tx_chars(CONTROL_UART, (const char *)bytes + offset,
+                                      SERIAL_HEART_SIZE - offset);
+    if (written >= 0)
+        offset += (size_t)written;
+    else if (!error_logged) {
+        ESP_LOGE(TAG, "UART heart transmit failed");
+        error_logged = true;
     }
 }
 
-/** @brief 启动时不转动；串口任务不负责换相，阻塞时仍由硬件定时器检查超时。 */
+/** @brief 接收等待最多一个 RTOS tick；换相与 100 ms 运动超时由独立 GPTimer 处理。 */
 void app_main(void)
 {
-    ESP_LOGI(TAG, "firmware started; text motor test, UART0 RX=20 TX=21");
     QueueHandle_t events = NULL;
-    esp_err_t error = init_uart(&events);
-    if (error == ESP_OK)
-        error = motor_control_init();
-    if (error != ESP_OK) {
-        ESP_LOGE(TAG, "Initialization failed: %s", esp_err_to_name(error));
+    const esp_err_t uart_error = init_uart(&events);
+    if (uart_error != ESP_OK) {
+        ESP_LOGE(TAG, "UART initialization failed: %s", esp_err_to_name(uart_error));
         return;
     }
-    send_reply("READY text-test deg/s; timeout=3000ms\r\n");
-    text_command_parser_t parser = {0};
+    const esp_err_t motor_error = motor_control_init();
+    if (motor_error != ESP_OK)
+        ESP_LOGE(TAG, "Motor initialization failed: %s", esp_err_to_name(motor_error));
+    ESP_LOGI(TAG, "firmware v2: UART0 RX=20 TX=21; command/heart binary packets");
+    serial_command_parser_t parser;
+    serial_command_reset(&parser, esp_timer_get_time());
     for (;;) {
+        (void)serial_command_expire(&parser, esp_timer_get_time());
         uart_event_t event;
-        if (xQueueReceive(events, &event, portMAX_DELAY) != pdTRUE)
-            continue;
-        if (event.type == UART_DATA) {
-            receive_data(&parser, event.size);
-        } else if (event.type == UART_FIFO_OVF || event.type == UART_BUFFER_FULL ||
-                   event.type == UART_FRAME_ERR || event.type == UART_PARITY_ERR ||
-                   event.type == UART_BREAK) {
-            /** 丢字节后不能把剩余半行当新命令，停止并等到下一换行再恢复。 */
-            (void)motor_control_set_velocity(0, 0);
-            (void)uart_flush_input(CONTROL_UART);
-            (void)xQueueReset(events);
-            parser = (text_command_parser_t){.invalid = 1};
-            send_reply("ERR UART receive; stopped; send newline then retry\r\n");
+        bool rx_error = false;
+        /** 合并当前事件，只读取一次接收批次，避免按事件重放积压目标。 */
+        if (xQueueReceive(events, &event, 1) == pdTRUE) {
+            for (unsigned index = 0; index < 16; ++index) {
+                if (event.type == UART_FIFO_OVF || event.type == UART_BUFFER_FULL ||
+                    event.type == UART_FRAME_ERR || event.type == UART_PARITY_ERR ||
+                    event.type == UART_BREAK)
+                    rx_error = true;
+                if (xQueueReceive(events, &event, 0) != pdTRUE)
+                    break;
+            }
         }
+        if (rx_error)
+            receive_error(&parser);
+        else
+            receive_commands(&parser);
+        send_heart(esp_timer_get_time());
     }
 }

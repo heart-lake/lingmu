@@ -5,7 +5,7 @@
   "gimbal": {
     "device": "/dev/ttyS0",
     "baud_rate": 115200,
-    "status_timeout_ms": 200,
+    "heart_timeout_ms": 300,
     "reconnect_interval_ms": 500
   },
   "pan": {

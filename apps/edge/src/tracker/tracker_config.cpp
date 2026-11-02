@@ -81,8 +81,8 @@ TrackerConfig TrackerConfig::load(const std::filesystem::path& path) {
             throw std::invalid_argument(
                 "gimbal.baud_rate: must be a positive uint32 integer");
         config.gimbal.baud_rate = baud_rate.get<std::uint32_t>();
-        config.gimbal.status_timeout_us =
-            read_milliseconds(gimbal, "status_timeout_ms");
+        config.gimbal.heart_timeout_us =
+            read_milliseconds(gimbal, "heart_timeout_ms");
         config.gimbal.reconnect_interval_us =
             read_milliseconds(gimbal, "reconnect_interval_ms");
         config.validate();
@@ -97,7 +97,7 @@ void TrackerConfig::save(const std::filesystem::path& path) const {
     // JSON 只接收整数毫秒；不能把内存中的微秒值截断后保存。
     for (const auto microseconds : {control_period_us,
              parameters.detection_timeout_us, parameters.manual_timeout_us,
-             gimbal.status_timeout_us, gimbal.reconnect_interval_us}) {
+             gimbal.heart_timeout_us, gimbal.reconnect_interval_us}) {
         if (microseconds % kMicrosecondsPerMillisecond != 0)
             throw std::invalid_argument(
                 "tracker times must be whole milliseconds to save");
@@ -120,8 +120,8 @@ void TrackerConfig::save(const std::filesystem::path& path) const {
         {"gimbal", {
             {"device", gimbal.device},
             {"baud_rate", gimbal.baud_rate},
-            {"status_timeout_ms",
-             gimbal.status_timeout_us / kMicrosecondsPerMillisecond},
+            {"heart_timeout_ms",
+             gimbal.heart_timeout_us / kMicrosecondsPerMillisecond},
             {"reconnect_interval_ms",
              gimbal.reconnect_interval_us / kMicrosecondsPerMillisecond}}}};
     const auto contents = document.dump(2) + '\n';
@@ -177,7 +177,7 @@ void TrackerConfig::validate() const {
     validate_axis("tilt", parameters.tilt_control);
     gimbal.validate();
     if (control_period_us >= kGimbalCommandTimeoutUs ||
-        control_period_us >= gimbal.status_timeout_us)
+        control_period_us >= gimbal.heart_timeout_us)
         throw std::invalid_argument(
             "control_period_ms: must be less than gimbal timeouts");
 }
@@ -201,9 +201,9 @@ void TrackerConfig::log_info() const {
                  parameters.tilt_control.deadzone_pixels,
                  parameters.tilt_control.max_speed_deg_s);
     spdlog::info("Gimbal serial: device={}, baud_rate={}, 8N1, "
-                 "status_timeout={} ms, reconnect_interval={} ms",
+                 "heart_timeout={} ms, reconnect_interval={} ms",
                  gimbal.device, gimbal.baud_rate,
-                 gimbal.status_timeout_us / kMicrosecondsPerMillisecond,
+                 gimbal.heart_timeout_us / kMicrosecondsPerMillisecond,
                  gimbal.reconnect_interval_us / kMicrosecondsPerMillisecond);
 }
 

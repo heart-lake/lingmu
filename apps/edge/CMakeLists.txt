@@ -124,6 +124,16 @@ target_compile_options(video PRIVATE -Wall -Wextra -Wpedantic)
 
 include(CTest)
 if(BUILD_TESTING)
+    add_executable(gimbal_serial_test
+        tests/gimbal_serial_test.cpp
+        src/tracker/gimbal.cpp
+    )
+    target_include_directories(gimbal_serial_test PRIVATE src/tracker)
+    target_link_libraries(gimbal_serial_test PRIVATE spdlog::spdlog util)
+    target_compile_options(gimbal_serial_test PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME gimbal_serial COMMAND gimbal_serial_test)
+    set_tests_properties(gimbal_serial PROPERTIES TIMEOUT 10)
+
     add_executable(shared_frame_buffer_test tests/shared_frame_buffer_test.cpp)
     target_link_libraries(shared_frame_buffer_test PRIVATE
         shared_frame_buffer lingmu_logging
