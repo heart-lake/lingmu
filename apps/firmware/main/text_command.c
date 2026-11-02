@@ -11,30 +11,60 @@ static bool is_space(char value)
     return value == ' ' || value == '\t';
 }
 
-/** @brief 完整解析两轴整数；先检查界限再乘十，避免整数溢出。 */
-static bool parse_line(const char *line, int speeds[2])
+/** @brief 解析度/秒的十进制文本，精确保存为千分之一度/秒，不使用浮点数。 */
+static bool parse_speed(const char **position, int32_t *speed_mdeg_s)
 {
-    int parsed[2];
+    const char *cursor = *position;
+    const bool negative = *cursor == '-';
+    if (*cursor == '+' || *cursor == '-')
+        ++cursor;
+    if (*cursor < '0' || *cursor > '9')
+        return false;
+    const uint32_t limit = (uint32_t)INT32_MAX + (negative ? 1U : 0U);
+    uint32_t whole = 0;
+    while (*cursor >= '0' && *cursor <= '9') {
+        const unsigned digit = (unsigned)(*cursor++ - '0');
+        if (whole > (limit / 1000U - digit) / 10U)
+            return false;
+        whole = whole * 10U + digit;
+    }
+    uint32_t fraction = 0;
+    unsigned decimals = 0;
+    if (*cursor == '.') {
+        ++cursor;
+        if (*cursor < '0' || *cursor > '9')
+            return false;
+        while (*cursor >= '0' && *cursor <= '9') {
+            if (++decimals > 3)
+                return false;
+            fraction = fraction * 10U + (unsigned)(*cursor++ - '0');
+        }
+    }
+    while (decimals++ < 3)
+        fraction *= 10U;
+    const uint32_t scaled = whole * 1000U;
+    if (scaled > limit - fraction)
+        return false;
+    const uint32_t magnitude = scaled + fraction;
+    /** 负数极限用单独分支，避免对 INT32_MIN 求相反数或进行越界转换。 */
+    if (negative && magnitude == (uint32_t)INT32_MAX + 1U)
+        *speed_mdeg_s = INT32_MIN;
+    else
+        *speed_mdeg_s = negative ? -(int32_t)magnitude : (int32_t)magnitude;
+    *position = cursor;
+    return true;
+}
+
+/** @brief 两轴都通过格式及表示范围检查后才一起输出，避免只修改一轴。 */
+static bool parse_line(const char *line, int32_t speeds_mdeg_s[2])
+{
+    int32_t parsed[2];
     const char *cursor = line;
     for (size_t axis = 0; axis < 2; ++axis) {
         while (is_space(*cursor))
             ++cursor;
-        int sign = 1;
-        if (*cursor == '+' || *cursor == '-') {
-            if (*cursor == '-')
-                sign = -1;
-            ++cursor;
-        }
-        if (*cursor < '0' || *cursor > '9')
+        if (!parse_speed(&cursor, &parsed[axis]))
             return false;
-        int value = 0;
-        while (*cursor >= '0' && *cursor <= '9') {
-            const int digit = *cursor++ - '0';
-            if (value > (TEST_MAX_STEPS_PER_SECOND - digit) / 10)
-                return false;
-            value = value * 10 + digit;
-        }
-        parsed[axis] = sign * value;
         if (axis == 0 && !is_space(*cursor))
             return false;
     }
@@ -42,13 +72,13 @@ static bool parse_line(const char *line, int speeds[2])
         ++cursor;
     if (*cursor != '\0')
         return false;
-    speeds[0] = parsed[0];
-    speeds[1] = parsed[1];
+    speeds_mdeg_s[0] = parsed[0];
+    speeds_mdeg_s[1] = parsed[1];
     return true;
 }
 
 text_command_result_t text_command_feed(text_command_parser_t *parser,
-                                        uint8_t byte, int speeds[2])
+                                        uint8_t byte, int32_t speeds_mdeg_s[2])
 {
     if (byte == '\r' || byte == '\n') {
         text_command_result_t result = TEXT_COMMAND_NONE;
@@ -56,7 +86,7 @@ text_command_result_t text_command_feed(text_command_parser_t *parser,
             result = TEXT_COMMAND_INVALID;
         else if (parser->length != 0) {
             parser->line[parser->length] = '\0';
-            result = parse_line(parser->line, speeds)
+            result = parse_line(parser->line, speeds_mdeg_s)
                          ? TEXT_COMMAND_VALID : TEXT_COMMAND_INVALID;
         }
         parser->length = 0;

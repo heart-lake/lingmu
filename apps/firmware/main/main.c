@@ -4,6 +4,7 @@
  */
 #include <stdio.h>
 #include <string.h>
+#include <inttypes.h>
 
 #include "driver/uart.h"
 #include "esp_log.h"
@@ -19,6 +20,27 @@ static const uart_port_t CONTROL_UART = UART_NUM_0;
 static void send_reply(const char *reply)
 {
     (void)uart_write_bytes(CONTROL_UART, reply, strlen(reply));
+}
+
+/** @brief 将内部千分之一度/秒格式化为带三位小数的度/秒文本。 */
+static void format_angular_speed(char *buffer, size_t size, int32_t speed_mdeg_s)
+{
+    const uint32_t magnitude = speed_mdeg_s < 0
+                                   ? (uint32_t)-(int64_t)speed_mdeg_s
+                                   : (uint32_t)speed_mdeg_s;
+    (void)snprintf(buffer, size, "%s%" PRIu32 ".%03" PRIu32,
+                   speed_mdeg_s < 0 ? "-" : "", magnitude / 1000U, magnitude % 1000U);
+}
+
+/** @brief 越界时返回由当前两轴每圈步数计算的角速度上限。 */
+static void send_speed_range(void)
+{
+    char pan_limit[24], tilt_limit[24], reply[128];
+    format_angular_speed(pan_limit, sizeof(pan_limit), MOTOR_PAN_MAX_MDEG_S);
+    format_angular_speed(tilt_limit, sizeof(tilt_limit), MOTOR_TILT_MAX_MDEG_S);
+    (void)snprintf(reply, sizeof(reply), "ERR range: pan +/- %s, tilt +/- %s deg/s\r\n",
+                   pan_limit, tilt_limit);
+    send_reply(reply);
 }
 
 /** @brief 初始化 115200、8N1、无流控的独立测试串口与接收事件队列。 */
@@ -54,22 +76,28 @@ static void receive_data(text_command_parser_t *parser, size_t count)
             break;
         count -= (size_t)received;
         for (int index = 0; index < received; ++index) {
-            int speeds[2];
-            const text_command_result_t result = text_command_feed(parser, bytes[index], speeds);
+            int32_t speeds_mdeg_s[2];
+            const text_command_result_t result = text_command_feed(parser, bytes[index], speeds_mdeg_s);
             if (result == TEXT_COMMAND_INVALID) {
-                send_reply("ERR expected two integers in [-500,500]\r\n");
+                send_reply("ERR expected two deg/s values, up to 3 decimals\r\n");
                 continue;
             }
             if (result != TEXT_COMMAND_VALID)
                 continue;
-            const esp_err_t error = motor_control_set_velocity(speeds[0], speeds[1]);
+            const esp_err_t error = motor_control_set_velocity(speeds_mdeg_s[0], speeds_mdeg_s[1]);
+            if (error == ESP_ERR_INVALID_ARG) {
+                send_speed_range();
+                continue;
+            }
             if (error != ESP_OK) {
                 send_reply("ERR motor fault; reset required\r\n");
                 ESP_LOGE(TAG, "Command rejected: %s", esp_err_to_name(error));
                 continue;
             }
-            char reply[48];
-            (void)snprintf(reply, sizeof(reply), "OK %d %d\r\n", speeds[0], speeds[1]);
+            char pan[24], tilt[24], reply[80];
+            format_angular_speed(pan, sizeof(pan), speeds_mdeg_s[0]);
+            format_angular_speed(tilt, sizeof(tilt), speeds_mdeg_s[1]);
+            (void)snprintf(reply, sizeof(reply), "OK %s %s deg/s\r\n", pan, tilt);
             send_reply(reply);
         }
     }
@@ -87,7 +115,7 @@ void app_main(void)
         ESP_LOGE(TAG, "Initialization failed: %s", esp_err_to_name(error));
         return;
     }
-    send_reply("READY text-test steps/s; timeout=3000ms\r\n");
+    send_reply("READY text-test deg/s; timeout=3000ms\r\n");
     text_command_parser_t parser = {0};
     for (;;) {
         uart_event_t event;

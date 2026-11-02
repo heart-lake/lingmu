@@ -3,10 +3,28 @@
  */
 #pragma once
 
+#include <stdint.h>
+
 #include "esp_err.h"
 
 /** @brief 有效测试命令的最长保持时间，使用独立于串口任务的定时器检查。 */
 #define MOTOR_COMMAND_TIMEOUT_US 3000000
+
+/**
+ * @brief 云台每圈全步数；按 28BYJ48 双相全步、标称 64:1 内置减速及输出轴直连取理论值。
+ * @note 两轴分别保留校正入口；未经过实际齿比、外部传动和机械误差标定。
+ */
+#define MOTOR_PAN_FULL_STEPS_PER_REV 2048
+#define MOTOR_TILT_FULL_STEPS_PER_REV 2048
+
+/** @brief 保留原测试步频上限，不表示机械负载下已验证的最大速度。 */
+#define MOTOR_MAX_FULL_STEPS_PER_SECOND 500
+
+/** @brief 按各轴每圈步数向下取整得到最大输入角速度，单位千分之一度/秒。 */
+#define MOTOR_PAN_MAX_MDEG_S \
+    (MOTOR_MAX_FULL_STEPS_PER_SECOND * 360000 / MOTOR_PAN_FULL_STEPS_PER_REV)
+#define MOTOR_TILT_MAX_MDEG_S \
+    (MOTOR_MAX_FULL_STEPS_PER_SECOND * 360000 / MOTOR_TILT_FULL_STEPS_PER_REV)
 
 /**
  * @brief 配置固定接线和定时器，上电保持两轴输出关闭，等待命令。
@@ -15,12 +33,12 @@
 esp_err_t motor_control_init(void);
 
 /**
- * @brief 原子替换两轴有符号全步/秒速率，并刷新命令截止时间。
- * @param[in] pan 水平轴速率；零表示停止换相并保留已有通电相位。
- * @param[in] tilt 垂直轴速率；范围同 text_command.h 中的测试上限。
+ * @brief 将两轴目标角速度换算为步频，一起接纳并刷新命令截止时间。
+ * @param[in] pan_mdeg_s 水平轴千分之一度/秒；正数顺时针，零停止换相并保留相位。
+ * @param[in] tilt_mdeg_s 垂直轴千分之一度/秒；范围由本轴最大角速度定义。
  * @return ESP_OK 表示目标已接纳，不表示实际电机已达到该速度。
  * @retval ESP_ERR_INVALID_ARG 任一速率越界，整条命令不生效。
  * @retval ESP_ERR_INVALID_STATE 尚未初始化。
  * @return 其他错误为已锁定的 GPIO 故障；需检查后复位，普通命令不能解除。
  */
-esp_err_t motor_control_set_velocity(int pan, int tilt);
+esp_err_t motor_control_set_velocity(int32_t pan_mdeg_s, int32_t tilt_mdeg_s);
