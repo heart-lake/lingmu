@@ -4,3 +4,6 @@
 # 资源目录仅跟踪清单；下载或生成的文件均忽略
 /assets/*
 !/assets/manifest.json
+
+# 构建输出目录
+/build
