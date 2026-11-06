@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+# /// script
+# requires-python = "==3.13.*"
+# dependencies = []
+# ///
+
 """通过真实 UART 检查 v2 command/heart；默认不发送合法非零目标。"""
 
 import argparse

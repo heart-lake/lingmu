@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+# /// script
+# requires-python = "==3.13.*"
+# dependencies = []
+# ///
+
 """按 assets/manifest.json 下载并校验模型和固定图片。"""
 
 import hashlib
