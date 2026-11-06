@@ -7,7 +7,7 @@
   "bitrate": 3000000,
   "gop": 30,
   "buffers": 4,
-  "frames": 300,
+  "frames": 0,
   "rotation": 180,
   "shared_memory_name": "/lingmu_frames",
   "shared_memory_slots": 4

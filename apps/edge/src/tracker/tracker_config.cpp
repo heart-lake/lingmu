@@ -176,7 +176,7 @@ void TrackerConfig::validate() const {
     validate_axis("pan", parameters.pan_control);
     validate_axis("tilt", parameters.tilt_control);
     gimbal.validate();
-    if (control_period_us >= kGimbalCommandTimeoutUs ||
+    if (control_period_us >= kGimbalTargetTimeoutUs ||
         control_period_us >= gimbal.heart_timeout_us)
         throw std::invalid_argument(
             "control_period_ms: must be less than gimbal timeouts");

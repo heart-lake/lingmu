@@ -54,6 +54,7 @@ target_link_libraries(tracker PRIVATE
     CycloneDDS-CXX::ddscxx
     nlohmann_json::nlohmann_json
     lingmu_logging
+    Threads::Threads
 )
 target_compile_options(tracker PRIVATE -Wall -Wextra -Wpedantic)
 
@@ -129,10 +130,15 @@ if(BUILD_TESTING)
         src/tracker/gimbal.cpp
     )
     target_include_directories(gimbal_serial_test PRIVATE src/tracker)
-    target_link_libraries(gimbal_serial_test PRIVATE spdlog::spdlog util)
+    target_link_libraries(gimbal_serial_test PRIVATE lingmu_logging Threads::Threads util)
     target_compile_options(gimbal_serial_test PRIVATE -Wall -Wextra -Wpedantic)
-    add_test(NAME gimbal_serial COMMAND gimbal_serial_test)
-    set_tests_properties(gimbal_serial PROPERTIES TIMEOUT 10)
+    # 单例在一个进程内只初始化一次，各场景用独立进程隔离配置和生命周期。
+    foreach(case targets callbacks framing reconnect concurrent singleton static_exit)
+        add_test(NAME gimbal_serial_${case} COMMAND gimbal_serial_test ${case})
+        set_tests_properties(gimbal_serial_${case} PROPERTIES TIMEOUT 10)
+    endforeach()
+    set_tests_properties(gimbal_serial_static_exit PROPERTIES
+        PASS_REGULAR_EXPRESSION "Gimbal static destruction verified")
 
     add_executable(shared_frame_buffer_test tests/shared_frame_buffer_test.cpp)
     target_link_libraries(shared_frame_buffer_test PRIVATE

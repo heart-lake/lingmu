@@ -14,7 +14,7 @@ struct PixelError {
 
 // 单轴参数；横向、纵向分别提供各自的一组数值。
 struct PControlParameters {
-    double kp;  // 比例系数，单位为度 / (秒 * 像素)。
+    double kp;  // 比例系数，单位为度 / (秒 * 像素)；负数反转输出方向。
     double deadzone_pixels;
     double max_speed_deg_s;  // 最大角速度，单位为度 / 秒。
 };
@@ -30,8 +30,8 @@ PixelError calculate_pixel_error(const DetectionBox& box,
                                 std::uint32_t image_width,
                                 std::uint32_t image_height);
 
-// 输入偏差必须有限；三个参数必须有限且非负，否则抛出 invalid_argument。
-// 死区包含边界；输出为度 / 秒，正负方向与像素偏差一致。
+// 输入偏差与三个参数必须有限；死区、速度上限必须非负，否则抛出 invalid_argument。
+// 死区包含边界；输出为度 / 秒，方向由 Kp 与像素偏差共同决定。
 double calculate_angular_velocity(double error_pixels,
                                   const PControlParameters& parameters);
 
@@ -61,7 +61,7 @@ public:
 
     // 返回当前参数的副本；修改副本不会改变控制器。
     TrackerParameters parameters() const noexcept { return parameters_; }
-    // 两轴参数全部有限且非负才更新；非法值抛出 invalid_argument。
+    // 两轴参数全部有限且死区、速度上限非负才更新；非法值抛出 invalid_argument。
     // 主循环在 update() 前调用，下一次计算生效，不清除输入或改变模式。
     void set_control_parameters(const PControlParameters& pan_control,
                                 const PControlParameters& tilt_control);

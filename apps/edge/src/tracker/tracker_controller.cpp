@@ -41,10 +41,10 @@ double calculate_angular_velocity(double error_pixels,
                                   const PControlParameters& parameters) {
     if (!std::isfinite(error_pixels) || !std::isfinite(parameters.kp) ||
         !std::isfinite(parameters.deadzone_pixels) ||
-        !std::isfinite(parameters.max_speed_deg_s) || parameters.kp < 0 ||
+        !std::isfinite(parameters.max_speed_deg_s) ||
         parameters.deadzone_pixels < 0 || parameters.max_speed_deg_s < 0)
         throw std::invalid_argument(
-            "P control requires finite values and nonnegative parameters");
+            "P control requires finite values and nonnegative deadzone and speed limit");
 
     if (std::abs(error_pixels) <= parameters.deadzone_pixels)
         return 0.0;

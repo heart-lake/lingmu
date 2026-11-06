@@ -14,7 +14,7 @@
     "max_speed_deg_s": 10
   },
   "tilt": {
-    "kp": 0.2,
+    "kp": -0.2,
     "deadzone_pixels": 5,
     "max_speed_deg_s": 8
   }

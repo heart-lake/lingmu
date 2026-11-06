@@ -60,7 +60,15 @@ int run() {
     auto next_update = monotonic_time();
     const auto started_us = to_microseconds(next_update);
     lingmu::TrackerController controller(config.parameters, started_us);
-    lingmu::Gimbal gimbal(config.gimbal);
+    // 本地自动跟踪阶段直接选择 AUTO，后续再接入外部模式切换。
+    controller.set_mode(lingmu::TrackerMode::Auto, started_us);
+    auto& gimbal = lingmu::Gimbal::instance(config.gimbal);
+    gimbal.set_error_callback([](const lingmu::GimbalError& error) {
+        // 通信线程只报告异常；控制器仍由主线程独占。
+        spdlog::warn("Gimbal error: code={}, message={}",
+                     static_cast<unsigned>(error.code), error.message);
+    });
+    std::uint64_t input_generation = 0;
     // timespec 使用秒和纳秒；先拆开周期，避免把整个微秒值乘成纳秒。
     const timespec period{
         static_cast<time_t>(config.control_period_us / kMicrosecondsPerSecond),
@@ -71,7 +79,7 @@ int run() {
     std::uint64_t detections_received = 0;
     std::uint64_t detections_accepted = 0;
     auto last_status_us = started_us;
-    spdlog::info("Tracker running: mode=MANUAL, gimbal awaits ESP32; "
+    spdlog::info("Tracker running: mode=AUTO, gimbal awaits ESP32; "
                  "press Ctrl+C to stop.");
 
     while (!stop_requested.load()) {
@@ -91,8 +99,9 @@ int run() {
             throw std::system_error(result, std::generic_category(),
                                     "clock_nanosleep");
 
-        const auto io_now_us = to_microseconds(monotonic_time());
-        const bool needs_input_reset = gimbal.process_io(io_now_us);
+        const auto gimbal_status = gimbal.status();
+        const bool needs_input_reset = gimbal_status.input_generation != input_generation;
+        input_generation = gimbal_status.input_generation;
         const auto detection = detection_subscriber.take_latest();
         // 取消息后再采样时间，避免把刚到达消息的采集时间误判为未来。
         const auto now_us = to_microseconds(monotonic_time());
@@ -110,8 +119,8 @@ int run() {
                           accepted, needs_input_reset);
         }
         const auto velocity = controller.update(now_us);
-        if (gimbal.status().ready)
-            gimbal.set_velocity(velocity.pan_deg_s, velocity.tilt_deg_s);
+        if (gimbal_status.ready)
+            gimbal.set_velocity(velocity.pan_deg_s, velocity.tilt_deg_s, input_generation);
         ++updates;
         ++status_updates;
         const auto status_elapsed_us = now_us - last_status_us;
@@ -126,9 +135,9 @@ int run() {
                              "MANUAL" : "AUTO",
                          controller.stop_active(), velocity.pan_deg_s,
                          velocity.tilt_deg_s, updates, actual_hz,
-                         gimbal.status().ready, detections_received,
+                         gimbal_status.ready, detections_received,
                          detections_accepted);
-            const auto heart = gimbal.status().heart;
+            const auto heart = gimbal_status.heart;
             if (heart)
                 spdlog::info("Gimbal heart: state={}", static_cast<unsigned>(*heart));
             last_status_us = now_us;
@@ -153,14 +162,13 @@ int run() {
 int main() {
     int exit_code = 0;
     try {
+        // 先初始化日志，再创建业务静态单例，退出时业务单例先析构。
         lingmu::init_logging("tracker");
         exit_code = run();
     } catch (const std::exception& error) {
         spdlog::error("{}", error.what());
         exit_code = 1;
     }
-    // 业务对象已释放；提交最终刷新，再等待日志线程结束。
-    spdlog::default_logger()->flush();
-    spdlog::shutdown();
+    // Gimbal 静态析构先回收通信线程，随后 spdlog registry 释放日志资源。
     return exit_code;
 }
