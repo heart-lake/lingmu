@@ -16,3 +16,6 @@
 [submodule "third_party/cyclonedds-cxx"]
 	path = apps/edge/third_party/cyclonedds-cxx
 	url = https://github.com/eclipse-cyclonedds/cyclonedds-cxx.git
+[submodule "third_party/libdatachannel"]
+	path = apps/edge/third_party/libdatachannel
+	url = https://github.com/paullouisageneau/libdatachannel.git

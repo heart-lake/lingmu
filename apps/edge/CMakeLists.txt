@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.21)
 project(lingmu VERSION 0.1.0 LANGUAGES C CXX)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
@@ -108,6 +108,26 @@ target_link_libraries(detector PRIVATE
 )
 target_compile_options(detector PRIVATE -Wall -Wextra -Wpedantic)
 
+foreach(dependency IN ITEMS
+    libdatachannel
+    libdatachannel/deps/plog
+    libdatachannel/deps/usrsctp
+    libdatachannel/deps/libsrtp
+    libdatachannel/deps/libjuice
+)
+    if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/${dependency}/CMakeLists.txt")
+        message(FATAL_ERROR
+            "Missing third_party/${dependency}. "
+            "Run: git submodule update --init --recursive")
+    endif()
+endforeach()
+set(NO_MEDIA OFF CACHE BOOL "Enable libdatachannel media transport" FORCE)
+set(NO_WEBSOCKET OFF CACHE BOOL "Enable libdatachannel WebSocket support" FORCE)
+set(NO_EXAMPLES ON CACHE BOOL "Disable libdatachannel examples" FORCE)
+set(NO_TESTS ON CACHE BOOL "Disable libdatachannel and libjuice tests" FORCE)
+set(LIBSRTP_TEST_APPS OFF CACHE BOOL "Disable libSRTP test applications" FORCE)
+add_subdirectory(third_party/libdatachannel EXCLUDE_FROM_ALL)
+
 add_executable(video)
 file(GLOB VIDEO_SOURCES CONFIGURE_DEPENDS "src/video/*.cpp")
 target_sources(video PRIVATE ${VIDEO_SOURCES})
@@ -119,6 +139,7 @@ target_link_libraries(video PRIVATE
     rga_unit
     shared_frame_buffer
     CycloneDDS-CXX::ddscxx
+    LibDataChannel::LibDataChannel
 )
 set_target_properties(video PROPERTIES CXX_EXTENSIONS OFF)
 target_compile_options(video PRIVATE -Wall -Wextra -Wpedantic)
