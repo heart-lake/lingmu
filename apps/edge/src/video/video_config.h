@@ -18,6 +18,7 @@ public:
 
     std::string device;
     std::string output;
+    std::string signaling_server_url;
     std::uint32_t width = 0;
     std::uint32_t height = 0;
     std::uint32_t fps = 0;

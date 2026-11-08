@@ -5,12 +5,19 @@
 #include <limits>
 #include <mpp_frame.h>
 #include <ostream>
+#include <rk_venc_cmd.h>
 #include <rk_venc_rc.h>
 #include <spdlog/spdlog.h>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace lingmu {
+namespace {
+
+constexpr std::size_t kMaxEncodedFrameSize = 16 * 1024 * 1024;
+
+}  // namespace
 
 MppEncoder::MppEncoder(const VideoConfig& config) {
     // 沿用 MPP 的 CBR 示例：上限为目标码率的 106.25%，留出 6.25% 控制余量。
@@ -64,6 +71,10 @@ MppEncoder::MppEncoder(const VideoConfig& config) {
             if (get_setting(setting.name) != setting.value)
                 throw std::runtime_error(std::string("MPP did not accept setting: ") + setting.name);
 
+        auto header_mode = MPP_ENC_HEADER_MODE_EACH_IDR;
+        if (api_->control(context_, MPP_ENC_SET_HEADER_MODE, &header_mode) != MPP_OK)
+            throw std::runtime_error("MPP_ENC_SET_HEADER_MODE failed");
+
         // 取得编码结果最多等待两秒，与摄像头的等待上限一致。
         auto timeout = static_cast<MppPollType>(2000);
         if (api_->control(context_, MPP_SET_OUTPUT_TIMEOUT, &timeout) != MPP_OK)
@@ -95,12 +106,18 @@ MppEncoder::~MppEncoder() { release(); }
 
 void MppEncoder::release() noexcept {
     // 输出包可能引用编码器内部的内存，必须先释放包，再销毁编码器。
-    if (packet_) mpp_packet_deinit(&packet_);
-    if (context_) mpp_destroy(context_);
-    if (frame_) mpp_frame_deinit(&frame_);
-    if (input_buffer_) mpp_buffer_put(input_buffer_);
-    if (buffer_group_) mpp_buffer_group_put(buffer_group_);
-    if (settings_) mpp_enc_cfg_deinit(settings_);
+    if (packet_)
+        mpp_packet_deinit(&packet_);
+    if (context_)
+        mpp_destroy(context_);
+    if (frame_)
+        mpp_frame_deinit(&frame_);
+    if (input_buffer_)
+        mpp_buffer_put(input_buffer_);
+    if (buffer_group_)
+        mpp_buffer_group_put(buffer_group_);
+    if (settings_)
+        mpp_enc_cfg_deinit(settings_);
     context_ = nullptr;
     api_ = nullptr;
     settings_ = nullptr;
@@ -119,6 +136,15 @@ void MppEncoder::write_header(std::ostream& output) {
     write_packet(output);
 }
 
+void MppEncoder::set_frame_handler(FrameHandler handler) {
+    frame_handler_ = std::move(handler);
+}
+
+void MppEncoder::request_keyframe() {
+    if (api_->control(context_, MPP_ENC_SET_IDR_FRAME, nullptr) != MPP_OK)
+        throw std::runtime_error("MPP_ENC_SET_IDR_FRAME failed");
+}
+
 void MppEncoder::copy_frame(const std::uint8_t* data) {
     void* destination = mpp_buffer_get_ptr(input_buffer_);
     if (!destination)
@@ -134,15 +160,34 @@ void MppEncoder::copy_frame(const std::uint8_t* data) {
 void MppEncoder::encode(std::ostream& output) {
     if (api_->encode_put_frame(context_, frame_) != MPP_OK)
         throw std::runtime_error("encode_put_frame failed");
-    // 默认不拆分一帧的输出；取完这一帧后再复用输入内存。
-    receive_packet(output);
+    do {
+        receive_packet(output);
+    } while (!frame_complete_);
 }
 
 bool MppEncoder::receive_packet(std::ostream& output) {
     if (api_->encode_get_packet(context_, &packet_) != MPP_OK || !packet_)
         throw std::runtime_error("encode_get_packet failed or timed out");
     const bool eos = mpp_packet_get_eos(packet_) != 0;
+    frame_complete_ = !mpp_packet_is_partition(packet_) || mpp_packet_is_eoi(packet_);
+    const auto length = mpp_packet_get_length(packet_);
+    if (frame_handler_ && length != 0) {
+        if (length > kMaxEncodedFrameSize - encoded_frame_.size())
+            throw std::runtime_error("encoded H.264 frame exceeds the 16 MiB limit");
+        const auto* data = static_cast<const std::uint8_t*>(mpp_packet_get_pos(packet_));
+        encoded_frame_.insert(encoded_frame_.end(), data, data + length);
+    }
+
     write_packet(output);
+    if (frame_complete_ && frame_handler_ && !encoded_frame_.empty()) {
+        try {
+            frame_handler_(encoded_frame_.data(), encoded_frame_.size());
+        } catch (...) {
+            encoded_frame_.clear();
+            throw;
+        }
+        encoded_frame_.clear();
+    }
     return eos;
 }
 
@@ -162,7 +207,10 @@ void MppEncoder::finish(std::ostream& output) {
     mpp_frame_set_eos(frame_, 1);
     if (api_->encode_put_frame(context_, frame_) != MPP_OK)
         throw std::runtime_error("encode_put_frame EOS failed");
-    while (!receive_packet(output)) {}
+    bool eos = false;
+    do {
+        eos = receive_packet(output) || eos;
+    } while (!eos || !frame_complete_);
 }
 
 RK_S32 MppEncoder::get_setting(const char* name) const {

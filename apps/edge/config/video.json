@@ -1,6 +1,7 @@
 {
   "device": "/dev/video0",
   "output": "tmp/camera.h264",
+  "signaling_server_url": "ws://127.0.0.1:8080/signaling",
   "width": 640,
   "height": 480,
   "fps": 30,

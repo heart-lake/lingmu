@@ -2,10 +2,23 @@
 <html lang="zh-CN">
   <head>
     <meta charset="utf-8">
-    <title>WebSocket 连接检查</title>
+    <title>视频预览连接</title>
   </head>
   <body>
+    <button id="start-preview" type="button" disabled>开始预览</button>
+    <p>WebRTC 连接状态：<span id="connection-state">未创建</span></p>
+    <p>画面状态：<span id="video-state">未接收视频</span></p>
+    <p>画面统计：<span id="video-stats">等待视频帧</span></p>
+    <video id="video" controls autoplay playsinline muted width="640" height="480"></video>
     <pre id="output"></pre>
+    <details>
+      <summary>收到的 SDP offer</summary>
+      <pre id="offer"></pre>
+    </details>
+    <details>
+      <summary>发送的 SDP answer</summary>
+      <pre id="answer"></pre>
+    </details>
 
     <script type="module" src="./src/main.js"></script>
   </body>

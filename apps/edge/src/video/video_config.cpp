@@ -58,6 +58,7 @@ VideoConfig VideoConfig::load(const std::filesystem::path& path) {
         VideoConfig config;
         config.device = read_string(document, "device");
         config.output = read_string(document, "output");
+        config.signaling_server_url = read_string(document, "signaling_server_url");
         config.width = read_u32(document, "width");
         config.height = read_u32(document, "height");
         config.fps = read_u32(document, "fps");
@@ -90,6 +91,11 @@ void VideoConfig::validate_positive(std::uint32_t value, const char* field) {
 void VideoConfig::validate() const {
     validate_path(device, "device");
     validate_path(output, "output");
+    const bool ws_url = signaling_server_url.rfind("ws://", 0) == 0 && signaling_server_url.size() > 5;
+    const bool wss_url = signaling_server_url.rfind("wss://", 0) == 0 && signaling_server_url.size() > 6;
+    if ((!ws_url && !wss_url) || signaling_server_url.find('\0') != std::string::npos ||
+        signaling_server_url.find_first_of(" \t\r\n") != std::string::npos)
+        throw std::invalid_argument("signaling_server_url: must be a non-empty ws:// or wss:// URL");
     validate_positive(width, "width");
     validate_positive(height, "height");
     if (width % 2 != 0)
@@ -118,6 +124,7 @@ void VideoConfig::validate() const {
 }
 
 void VideoConfig::log_info() const {
+    spdlog::info("Video signaling: {}", signaling_server_url);
     spdlog::info("Video capture: device={}, image={}x{}, format=YUYV, fps={}, "
                  "rotation={} degrees, buffers={}",
                  device, width, height, fps, rotation, buffers);

@@ -4,6 +4,8 @@
 #include "rga_unit.h"
 #include "shared_frame_buffer.h"
 #include "video_config.h"
+#include "video_peer_connection.h"
+#include "video_signaling_client.h"
 #include "v4l2_capture.h"
 
 #include <atomic>
@@ -12,8 +14,13 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
+#include <optional>
 #include <spdlog/spdlog.h>
+#include <stdexcept>
+#include <string>
 #include <system_error>
+#include <utility>
 
 namespace {
 
@@ -35,43 +42,108 @@ void install_stop_handlers() {
 int run() {
     spdlog::info("Video starting");
     install_stop_handlers();
+
     const auto config = lingmu::VideoConfig::load("config/video.json");
     spdlog::info("Configuration loaded from config/video.json");
     config.log_info();
+
+    std::atomic_bool preview_requested{false};
+    std::mutex answer_mutex;
+    std::optional<std::string> pending_answer;
+    lingmu::VideoSignalingClient signaling_client(
+        [&preview_requested, &answer_mutex, &pending_answer](const nlohmann::json& payload) {
+            if (!payload.is_object())
+                throw std::invalid_argument("browser signal must be a JSON object");
+
+            const auto type = payload.at("type").get<std::string>();
+            if (type == "request")
+                preview_requested.store(true);
+            else if (type == "answer") {
+                auto sdp = payload.at("sdp").get<std::string>();
+                if (sdp.find_first_not_of(" \t\r\n") == std::string::npos)
+                    throw std::invalid_argument("browser answer SDP must not be empty");
+
+                std::lock_guard<std::mutex> lock(answer_mutex);
+                if (pending_answer)
+                    throw std::logic_error("a browser answer is already pending");
+                pending_answer = std::move(sdp);
+            } else
+                spdlog::warn("Ignoring unsupported browser signal: {}", type);
+        });
+    lingmu::VideoPeerConnection peer_connection;
+    signaling_client.connect(config.signaling_server_url);
+
     auto shared_frames = lingmu::SharedFrameBuffer::create(config.shared_memory_name,
         config.shared_memory_slots, config.width, config.height);
     lingmu::DDSFramePublisher frame_publisher;
     frame_publisher.log_info();
+
     lingmu::V4l2Capture camera(config.device);
     spdlog::info("Camera opened: {}", config.device);
     const auto capability = camera.query_capabilities();
     camera.log_capabilities(capability);
     const auto settings = camera.configure(config);
     settings.log_info();
+
     lingmu::RGAUnit rga(config.width, config.height, config.rotation);
     rga.log_info();
+
+    std::int64_t capture_timestamp_us = 0;
     lingmu::MppEncoder encoder(config);
     encoder.log_info();
+    encoder.set_frame_handler([&peer_connection, &capture_timestamp_us](
+        const std::uint8_t* data, std::size_t size) {
+        peer_connection.send_frame(data, size, capture_timestamp_us);
+    });
+
     camera.prepare_buffers(config.buffers);
     camera.log_buffers();
 
     const auto output_directory = std::filesystem::path(config.output).parent_path();
-    if (!output_directory.empty()) std::filesystem::create_directories(output_directory);
+    if (!output_directory.empty())
+        std::filesystem::create_directories(output_directory);
     std::ofstream output;
     output.exceptions(std::ios::failbit | std::ios::badbit);
     output.open(config.output, std::ios::binary | std::ios::trunc);
     encoder.write_header(output);
+
     camera.start();
     spdlog::info("Recording H.264 and publishing shared frames; press Ctrl+C to stop.");
+
     std::uint64_t frame_id = 0;
     std::uint64_t encoded = 0;
     std::uint64_t shared = 0;
+
     try {
         while (!stop_requested.load() && (config.frames == 0 || encoded < config.frames)) {
+            try {
+                if (preview_requested.exchange(false))
+                    peer_connection.request_offer();
+
+                if (const auto offer = peer_connection.take_offer()) {
+                    signaling_client.send_signal(*offer);
+                    spdlog::info("Video offer sent to browser with complete ICE candidates");
+                }
+
+                std::optional<std::string> answer;
+                {
+                    std::lock_guard<std::mutex> lock(answer_mutex);
+                    answer = std::move(pending_answer);
+                    pending_answer.reset();
+                }
+                if (answer)
+                    peer_connection.apply_answer(*answer);
+                if (peer_connection.take_keyframe_request()) {
+                    encoder.request_keyframe();
+                    spdlog::info("Requested H.264 IDR for browser video");
+                }
+            } catch (const std::exception& error) {
+                spdlog::error("Video negotiation failed: {}; local capture continues", error.what());
+            }
             const auto frame = camera.dequeue_frame();
             ++frame_id;
             // timeval 的秒和微秒合并成微秒；保留驱动提供的原始采集时间。
-            const auto capture_timestamp_us =
+            capture_timestamp_us =
                 std::int64_t(frame.timestamp.tv_sec) * 1000000 + frame.timestamp.tv_usec;
             rga.copy_frame(camera.frame_data(frame.index));
             camera.queue_frame(frame.index);
