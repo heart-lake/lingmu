@@ -14,13 +14,8 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
-#include <mutex>
-#include <optional>
 #include <spdlog/spdlog.h>
-#include <stdexcept>
-#include <string>
 #include <system_error>
-#include <utility>
 
 namespace {
 
@@ -47,29 +42,7 @@ int run() {
     spdlog::info("Configuration loaded from config/video.json");
     config.log_info();
 
-    std::atomic_bool preview_requested{false};
-    std::mutex answer_mutex;
-    std::optional<std::string> pending_answer;
-    lingmu::VideoSignalingClient signaling_client(
-        [&preview_requested, &answer_mutex, &pending_answer](const nlohmann::json& payload) {
-            if (!payload.is_object())
-                throw std::invalid_argument("browser signal must be a JSON object");
-
-            const auto type = payload.at("type").get<std::string>();
-            if (type == "request")
-                preview_requested.store(true);
-            else if (type == "answer") {
-                auto sdp = payload.at("sdp").get<std::string>();
-                if (sdp.find_first_not_of(" \t\r\n") == std::string::npos)
-                    throw std::invalid_argument("browser answer SDP must not be empty");
-
-                std::lock_guard<std::mutex> lock(answer_mutex);
-                if (pending_answer)
-                    throw std::logic_error("a browser answer is already pending");
-                pending_answer = std::move(sdp);
-            } else
-                spdlog::warn("Ignoring unsupported browser signal: {}", type);
-        });
+    lingmu::VideoSignalingClient signaling_client;
     lingmu::VideoPeerConnection peer_connection;
     signaling_client.connect(config.signaling_server_url);
 
@@ -117,22 +90,17 @@ int run() {
     try {
         while (!stop_requested.load() && (config.frames == 0 || encoded < config.frames)) {
             try {
-                if (preview_requested.exchange(false))
+                if (signaling_client.take_preview_request())
                     peer_connection.request_offer();
 
                 if (const auto offer = peer_connection.take_offer()) {
-                    signaling_client.send_signal(*offer);
+                    signaling_client.send_offer(*offer);
                     spdlog::info("Video offer sent to browser with complete ICE candidates");
                 }
 
-                std::optional<std::string> answer;
-                {
-                    std::lock_guard<std::mutex> lock(answer_mutex);
-                    answer = std::move(pending_answer);
-                    pending_answer.reset();
-                }
-                if (answer)
+                if (const auto answer = signaling_client.take_answer())
                     peer_connection.apply_answer(*answer);
+
                 if (peer_connection.take_keyframe_request()) {
                     encoder.request_keyframe();
                     spdlog::info("Requested H.264 IDR for browser video");

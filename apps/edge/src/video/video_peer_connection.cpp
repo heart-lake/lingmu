@@ -108,13 +108,13 @@ void VideoPeerConnection::request_offer() {
     spdlog::info("Video PeerConnection created: H.264 sendonly; gathering ICE candidates");
 }
 
-std::optional<nlohmann::json> VideoPeerConnection::take_offer() {
+std::optional<std::string> VideoPeerConnection::take_offer() {
     if (!gathering_complete_.exchange(false))
         return std::nullopt;
     const auto description = peer_->localDescription();
     if (!description || description->type() != rtc::Description::Type::Offer)
         throw std::runtime_error("video ICE gathering completed without a local offer");
-    return nlohmann::json{{"type", "offer"}, {"sdp", std::string(*description)}};
+    return std::string(*description);
 }
 
 void VideoPeerConnection::apply_answer(const std::string& sdp) {

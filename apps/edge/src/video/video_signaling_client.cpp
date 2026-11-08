@@ -8,12 +8,11 @@
 
 namespace lingmu {
 
-VideoSignalingClient::VideoSignalingClient(SignalHandler on_signal)
-    : on_signal_(std::move(on_signal)) {
+VideoSignalingClient::VideoSignalingClient() {
     socket_.onOpen([this]() {
         try {
             spdlog::info("Signaling WebSocket connected; registering as video");
-            socket_.send(nlohmann::json{{"type", "register"}, {"role", "video"}}.dump());
+            socket_.send(protocol_parser_.make_registration());
         } catch (const std::exception& error) {
             spdlog::error("Signaling registration failed: {}", error.what());
         }
@@ -32,10 +31,9 @@ VideoSignalingClient::VideoSignalingClient(SignalHandler on_signal)
             return;
         }
         try {
-            const auto message = nlohmann::json::parse(std::get<std::string>(data));
-            handle_message(message);
+            handle_message(std::get<std::string>(data));
         } catch (const std::exception& error) {
-            // 不把解析或业务回调异常传播到库的网络线程。
+            // 不把消息处理异常传播到库的网络线程。
             spdlog::warn("Signaling message handling failed: {}", error.what());
         }
     });
@@ -61,34 +59,51 @@ bool VideoSignalingClient::is_registered() const {
     return registered_.load() && socket_.isOpen();
 }
 
-void VideoSignalingClient::send_signal(const nlohmann::json& payload) {
-    if (!is_registered())
-        throw std::logic_error("cannot send signal before video registration completes");
-    const nlohmann::json message{
-        {"type", "signal"}, {"src", "video"}, {"dest", "browser"}, {"payload", payload}
-    };
-    // 库的 send 返回 false 表示进入发送缓冲，不代表发送失败；失败由异常报告。
-    socket_.send(message.dump());
+bool VideoSignalingClient::take_preview_request() {
+    return preview_requested_.exchange(false);
 }
 
-void VideoSignalingClient::handle_message(const nlohmann::json& message) {
-    if (!message.is_object())
-        throw std::invalid_argument("expected a JSON object");
-    const auto type = message.at("type").get<std::string>();
-    if (type == "registered") {
-        if (message.at("role") != "video" || !socket_.isOpen())
+std::optional<std::string> VideoSignalingClient::take_answer() {
+    std::lock_guard<std::mutex> lock(answer_mutex_);
+    auto answer = std::move(pending_answer_);
+    pending_answer_.reset();
+    return answer;
+}
+
+void VideoSignalingClient::send_offer(const std::string& sdp) {
+    if (!is_registered())
+        throw std::logic_error("cannot send signal before video registration completes");
+
+    // 库的 send 返回 false 表示进入发送缓冲，不代表发送失败；失败由异常报告。
+    socket_.send(protocol_parser_.make_offer(sdp));
+}
+
+void VideoSignalingClient::handle_message(const std::string& text) {
+    auto message = protocol_parser_.parse(text);
+    using Parser = VideoSignalingProtocolParser;
+
+    if (std::holds_alternative<Parser::Registered>(message)) {
+        if (!socket_.isOpen())
             throw std::invalid_argument("unexpected registration reply");
         registered_.store(true);
         spdlog::info("Signaling registered as video");
-    } else if (type == "error") {
-        spdlog::error("Signaling server error: {}", message.at("message").get<std::string>());
-    } else if (type == "signal") {
-        if (!is_registered() || message.at("src") != "browser" || message.at("dest") != "video")
-            throw std::invalid_argument("unexpected signaling sender, destination or registration state");
-        if (on_signal_) on_signal_(message.at("payload"));
-    } else {
-        throw std::invalid_argument("unsupported signaling message type: " + type);
+        return;
     }
+    if (const auto* error = std::get_if<Parser::ServerError>(&message)) {
+        spdlog::error("Signaling server error: {}", error->message);
+        return;
+    }
+
+    if (!is_registered())
+        throw std::invalid_argument("cannot receive browser signal before video registration completes");
+
+    if (std::holds_alternative<Parser::PreviewRequest>(message))
+        preview_requested_.store(true);
+    else if (auto* answer = std::get_if<Parser::Answer>(&message)) {
+        std::lock_guard<std::mutex> lock(answer_mutex_);
+        pending_answer_ = std::move(answer->sdp);
+    } else if (const auto* unsupported = std::get_if<Parser::UnsupportedSignal>(&message))
+        spdlog::warn("Ignoring unsupported browser signal: {}", unsupported->type);
 }
 
 }  // namespace lingmu
