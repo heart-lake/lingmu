@@ -4,7 +4,7 @@
 
 #include <spdlog/spdlog.h>
 
-namespace lingmu {
+namespace lingmu::detector {
 namespace {
 
 // 等待消息期间定期检查停止标志，避免没有 video 时无法响应 Ctrl+C。
@@ -62,4 +62,4 @@ void DDSFrameSubscriber::log_frame(const FrameDescriptor& frame_desc,
                   frame_desc.stride(), copied_bytes, frame_desc.capture_timestamp_us());
 }
 
-}  // namespace lingmu
+}  // namespace lingmu::detector

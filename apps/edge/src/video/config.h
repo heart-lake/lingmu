@@ -4,14 +4,14 @@
 #include <filesystem>
 #include <string>
 
-namespace lingmu {
+namespace lingmu::video {
 
 // JSON 是外部文件格式；后续采集和编码代码只接收这个有明确类型的配置对象。
 // 零初值不作为缺字段时的默认值，配置文件中的所有字段都必须存在。
-class VideoConfig {
+class Config {
 public:
     // 加载并校验配置，不打开摄像头或视频输出文件。
-    static VideoConfig load(const std::filesystem::path& path);
+    static Config load(const std::filesystem::path& path);
     // 非法配置抛出带字段名的异常。
     void validate() const;
     void log_info() const;
@@ -35,4 +35,4 @@ private:
     static void validate_positive(std::uint32_t value, const char* field);
 };
 
-}  // namespace lingmu
+}  // namespace lingmu::video

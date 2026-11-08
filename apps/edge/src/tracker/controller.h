@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <optional>
 
-namespace lingmu {
+namespace lingmu::tracker {
 
 struct PixelError {
     double x;  // 相对画面中心，向右为正，单位为像素。
@@ -35,9 +35,9 @@ PixelError calculate_pixel_error(const DetectionBox& box,
 double calculate_angular_velocity(double error_pixels,
                                   const PControlParameters& parameters);
 
-enum class TrackerMode { Manual, Auto };
+enum class Mode { Manual, Auto };
 
-struct TrackerParameters {
+struct Parameters {
     PControlParameters pan_control;
     PControlParameters tilt_control;
     std::int64_t detection_timeout_us;
@@ -45,22 +45,22 @@ struct TrackerParameters {
 };
 
 // 两轴角速度指令，单位为度 / 秒。
-struct TrackerVelocity {
+struct Velocity {
     double pan_deg_s;
     double tilt_deg_s;
 };
 
 // 由一个线程串行调用；now_us 为同一板端单调时钟的非负微秒数。
 // 所有调用的 now_us 必须非递减；时间用于判断输入时效与先后顺序。
-class TrackerController {
+class Controller {
 public:
-    TrackerController(const TrackerParameters& parameters, std::int64_t now_us);
+    Controller(const Parameters& parameters, std::int64_t now_us);
 
-    TrackerMode mode() const noexcept { return mode_; }
+    Mode mode() const noexcept { return mode_; }
     bool stop_active() const noexcept { return stop_active_; }
 
     // 返回当前参数的副本；修改副本不会改变控制器。
-    TrackerParameters parameters() const noexcept { return parameters_; }
+    Parameters parameters() const noexcept { return parameters_; }
     // 两轴参数全部有限且死区、速度上限非负才更新；非法值抛出 invalid_argument。
     // 主循环在 update() 前调用，下一次计算生效，不清除输入或改变模式。
     void set_control_parameters(const PControlParameters& pan_control,
@@ -68,7 +68,7 @@ public:
 
     // 切换模式或解除停止时清除旧输入，记录时刻以拒绝旧检测。
     // 同一模式的重复请求不打断控制；显式选择模式可以解除停止。
-    void set_mode(TrackerMode mode, std::int64_t now_us);
+    void set_mode(Mode mode, std::int64_t now_us);
     void stop(std::int64_t now_us);
     // 执行链路失效或重连时丢弃旧输入，保留模式、参数与显式停止状态。
     void clear_inputs(std::int64_t now_us);
@@ -81,7 +81,7 @@ public:
                                 std::int64_t now_us);
 
     // 返回本周期的两轴角速度；无有效输入或显式停止时返回零速度。
-    TrackerVelocity update(std::int64_t now_us);
+    Velocity update(std::int64_t now_us);
 
 private:
     struct DetectionInput {
@@ -99,8 +99,8 @@ private:
     void reset_inputs(std::int64_t now_us);
     bool input_is_fresh(std::int64_t now_us) const;
 
-    TrackerParameters parameters_;
-    TrackerMode mode_ = TrackerMode::Manual;
+    Parameters parameters_;
+    Mode mode_ = Mode::Manual;
     bool stop_active_ = false;
     std::int64_t last_call_us_;
     std::int64_t input_reset_us_;
@@ -108,4 +108,4 @@ private:
     std::optional<ManualInput> manual_input_;
 };
 
-}  // namespace lingmu
+}  // namespace lingmu::tracker

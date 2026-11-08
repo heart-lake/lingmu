@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 
-namespace lingmu {
+namespace lingmu::detector {
 
 class RgbImage;
 
@@ -43,4 +43,4 @@ private:
     rknn_context context_ = 0;
 };
 
-}  // namespace lingmu
+}  // namespace lingmu::detector

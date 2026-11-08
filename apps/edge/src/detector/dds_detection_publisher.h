@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <dds/dds.hpp>
 
-namespace lingmu {
+namespace lingmu::detector {
 
 struct DetectionCandidates;
 
@@ -26,4 +26,4 @@ private:
     dds::pub::DataWriter<DetectionResult> writer_;
 };
 
-}  // namespace lingmu
+}  // namespace lingmu::detector

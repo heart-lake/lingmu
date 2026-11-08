@@ -42,13 +42,9 @@ set(JSON_BuildTests OFF CACHE BOOL "Build nlohmann/json tests")
 set(JSON_Install OFF CACHE BOOL "Install nlohmann/json")
 add_subdirectory(third_party/json EXCLUDE_FROM_ALL)
 
-add_executable(tracker
-    src/tracker/main.cpp
-    src/tracker/dds_detection_subscriber.cpp
-    src/tracker/gimbal.cpp
-    src/tracker/tracker_controller.cpp
-    src/tracker/tracker_config.cpp
-)
+add_executable(tracker)
+file(GLOB TRACKER_SOURCES CONFIGURE_DEPENDS "src/tracker/*.cpp")
+target_sources(tracker PRIVATE ${TRACKER_SOURCES})
 target_link_libraries(tracker PRIVATE
     lingmu_messages
     CycloneDDS-CXX::ddscxx

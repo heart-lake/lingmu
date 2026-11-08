@@ -9,7 +9,7 @@
 #include <stdexcept>
 #include <utility>
 
-namespace lingmu {
+namespace lingmu::detector {
 namespace {
 
 // 当前 YOLOv8 模型有三种网格；每种输出定位、分类、辅助评分三组数组。
@@ -197,4 +197,4 @@ void DetectionCandidates::log_debug(std::uint64_t frame_id) const {
     }
 }
 
-}  // namespace lingmu
+}  // namespace lingmu::detector

@@ -5,7 +5,7 @@
 #include <dds/dds.hpp>
 #include <optional>
 
-namespace lingmu {
+namespace lingmu::tracker {
 
 class DDSDetectionSubscriber {
 public:
@@ -22,4 +22,4 @@ private:
     dds::sub::DataReader<DetectionResult> reader_;
 };
 
-}  // namespace lingmu
+}  // namespace lingmu::tracker

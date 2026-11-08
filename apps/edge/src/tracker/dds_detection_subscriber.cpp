@@ -4,7 +4,7 @@
 
 #include <spdlog/spdlog.h>
 
-namespace lingmu {
+namespace lingmu::tracker {
 
 DDSDetectionSubscriber::DDSDetectionSubscriber()
     : participant_(kDdsDomainId),
@@ -35,4 +35,4 @@ void DDSDetectionSubscriber::log_info() const {
                  kDdsDomainId, kDetectionTopicName);
 }
 
-}  // namespace lingmu
+}  // namespace lingmu::tracker

@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 
-namespace lingmu {
+namespace lingmu::detector {
 
 // 持有连续 RGB 像素；每个像素的红、绿、蓝分量各占一个字节。
 class RgbImage {
@@ -36,4 +36,4 @@ private:
     std::vector<std::uint8_t> data_;
 };
 
-}  // namespace lingmu
+}  // namespace lingmu::detector

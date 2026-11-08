@@ -1,6 +1,6 @@
 #pragma once
 
-#include "video_config.h"
+#include "config.h"
 
 #include <cstddef>
 #include <functional>
@@ -10,14 +10,14 @@
 #include <rk_venc_cfg.h>
 #include <vector>
 
-namespace lingmu {
+namespace lingmu::video {
 
 // 逐帧编码紧密排列的 YUYV 图像，将 H.264 数据写入调用者提供的输出流。
 class MppEncoder {
 public:
     using FrameHandler = std::function<void(const std::uint8_t* data, std::size_t size)>;
 
-    explicit MppEncoder(const VideoConfig& config);
+    explicit MppEncoder(const Config& config);
     ~MppEncoder();
     MppEncoder(const MppEncoder&) = delete;
     MppEncoder& operator=(const MppEncoder&) = delete;
@@ -51,4 +51,4 @@ private:
     bool frame_complete_ = true;
 };
 
-}  // namespace lingmu
+}  // namespace lingmu::video

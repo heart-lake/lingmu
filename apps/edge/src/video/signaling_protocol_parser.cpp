@@ -1,12 +1,12 @@
-#include "video_signaling_protocol_parser.h"
+#include "signaling_protocol_parser.h"
 
 #include <nlohmann/json.hpp>
 #include <stdexcept>
 #include <utility>
 
-namespace lingmu {
+namespace lingmu::video {
 
-VideoSignalingProtocolParser::Message VideoSignalingProtocolParser::parse(
+SignalingProtocolParser::Message SignalingProtocolParser::parse(
     const std::string& text) const {
     const auto message = nlohmann::json::parse(text);
     if (!message.is_object())
@@ -42,15 +42,15 @@ VideoSignalingProtocolParser::Message VideoSignalingProtocolParser::parse(
     return UnsupportedSignal{signal_type};
 }
 
-std::string VideoSignalingProtocolParser::make_registration() const {
+std::string SignalingProtocolParser::make_registration() const {
     return nlohmann::json{{"type", "register"}, {"role", "video"}}.dump();
 }
 
-std::string VideoSignalingProtocolParser::make_offer(const std::string& sdp) const {
+std::string SignalingProtocolParser::make_offer(const std::string& sdp) const {
     return nlohmann::json{
         {"type", "signal"}, {"src", "video"}, {"dest", "browser"},
         {"payload", {{"type", "offer"}, {"sdp", sdp}}}
     }.dump();
 }
 
-}  // namespace lingmu
+}  // namespace lingmu::video

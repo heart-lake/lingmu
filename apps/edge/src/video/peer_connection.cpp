@@ -1,4 +1,4 @@
-#include "video_peer_connection.h"
+#include "peer_connection.h"
 
 #include <chrono>
 #include <exception>
@@ -12,7 +12,7 @@
 #include <stdexcept>
 #include <string>
 
-namespace lingmu {
+namespace lingmu::video {
 namespace {
 
 constexpr std::uint8_t kVideoPayloadType = 96;
@@ -50,7 +50,7 @@ FrameHeaders inspect_frame(const std::uint8_t* data, std::size_t size) {
 
 }  // namespace
 
-VideoPeerConnection::~VideoPeerConnection() {
+PeerConnection::~PeerConnection() {
     if (video_track_) {
         video_track_->resetCallbacks();
         video_track_->setMediaHandler(nullptr);
@@ -66,7 +66,7 @@ VideoPeerConnection::~VideoPeerConnection() {
     }
 }
 
-void VideoPeerConnection::request_offer() {
+void PeerConnection::request_offer() {
     if (peer_) {
         spdlog::warn("Ignoring repeated preview request; video PeerConnection already exists");
         return;
@@ -108,7 +108,7 @@ void VideoPeerConnection::request_offer() {
     spdlog::info("Video PeerConnection created: H.264 sendonly; gathering ICE candidates");
 }
 
-std::optional<std::string> VideoPeerConnection::take_offer() {
+std::optional<std::string> PeerConnection::take_offer() {
     if (!gathering_complete_.exchange(false))
         return std::nullopt;
     const auto description = peer_->localDescription();
@@ -117,7 +117,7 @@ std::optional<std::string> VideoPeerConnection::take_offer() {
     return std::string(*description);
 }
 
-void VideoPeerConnection::apply_answer(const std::string& sdp) {
+void PeerConnection::apply_answer(const std::string& sdp) {
     if (!peer_ || !peer_->localDescription())
         throw std::logic_error("cannot apply video answer before creating an offer");
     if (peer_->remoteDescription())
@@ -129,7 +129,7 @@ void VideoPeerConnection::apply_answer(const std::string& sdp) {
     spdlog::info("Video answer applied; waiting for PeerConnection to connect");
 }
 
-bool VideoPeerConnection::take_keyframe_request() {
+bool PeerConnection::take_keyframe_request() {
     if (!keyframe_requested_->exchange(false))
         return false;
 
@@ -137,7 +137,7 @@ bool VideoPeerConnection::take_keyframe_request() {
     return true;
 }
 
-void VideoPeerConnection::send_frame(const std::uint8_t* data, std::size_t size,
+void PeerConnection::send_frame(const std::uint8_t* data, std::size_t size,
                                     std::int64_t timestamp_us) {
     if (!video_track_ || !video_track_->isOpen() || size == 0)
         return;
@@ -175,4 +175,4 @@ void VideoPeerConnection::send_frame(const std::uint8_t* data, std::size_t size,
         spdlog::info("Video frames submitted to RTP: {}", frames_sent_);
 }
 
-}  // namespace lingmu
+}  // namespace lingmu::video

@@ -3,12 +3,12 @@
 #include <filesystem>
 #include <string>
 
-namespace lingmu {
+namespace lingmu::detector {
 
-class DetectorConfig {
+class Config {
 public:
     // 路径相对程序的工作目录；加载配置时不打开模型文件。
-    static DetectorConfig load(const std::filesystem::path& path);
+    static Config load(const std::filesystem::path& path);
     void validate() const;
 
     std::string model;
@@ -20,4 +20,4 @@ private:
     static void validate_path(const std::string& value, const char* field);
 };
 
-}  // namespace lingmu
+}  // namespace lingmu::detector

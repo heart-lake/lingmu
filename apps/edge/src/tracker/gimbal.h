@@ -10,7 +10,7 @@
 #include <string>
 #include <thread>
 
-namespace lingmu {
+namespace lingmu::tracker {
 
 inline constexpr std::int64_t kGimbalCommandPeriodUs = 20000;
 inline constexpr std::int64_t kGimbalTargetTimeoutUs = 100000;
@@ -151,4 +151,4 @@ private:
     std::thread worker_;
 };
 
-}  // namespace lingmu
+}  // namespace lingmu::tracker

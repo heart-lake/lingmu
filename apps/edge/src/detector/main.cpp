@@ -1,6 +1,6 @@
 #include "dds_detection_publisher.h"
 #include "dds_frame_subscriber.h"
-#include "detector_config.h"
+#include "config.h"
 #include "logging.h"
 #include "rga_unit.h"
 #include "rgb_image.h"
@@ -37,20 +37,20 @@ void install_stop_handlers() {
 int run() {
     spdlog::info("Detector starting");
     install_stop_handlers();
-    const auto config = lingmu::DetectorConfig::load("config/detector.json");
+    const auto config = lingmu::detector::Config::load("config/detector.json");
     spdlog::info("Configuration loaded from config/detector.json");
-    lingmu::YoloV8Postprocess postprocess(config.target, config.confidence_threshold,
-                                         config.nms_threshold);
-    lingmu::RknnModel model(config.model);
+    lingmu::detector::YoloV8Postprocess postprocess(config.target, config.confidence_threshold,
+                                                    config.nms_threshold);
+    lingmu::detector::RknnModel model(config.model);
     model.log_info();
     const auto input_attribute = model.image_input_attribute();
     // NHWC 的第 1、2 维分别为高度和宽度；RGB 内存从模型属性确定尺寸。
-    lingmu::RgbImage image(static_cast<int>(input_attribute.dims[2]),
-                           static_cast<int>(input_attribute.dims[1]));
+    lingmu::detector::RgbImage image(static_cast<int>(input_attribute.dims[2]),
+                                     static_cast<int>(input_attribute.dims[1]));
     image.log_info();
-    lingmu::DDSDetectionPublisher publisher;
+    lingmu::detector::DDSDetectionPublisher publisher;
     publisher.log_info();
-    lingmu::DDSFrameSubscriber subscriber;
+    lingmu::detector::DDSFrameSubscriber subscriber;
     subscriber.log_info();
     spdlog::info("Waiting for shared frames; press Ctrl+C to stop.");
     auto frame_desc = subscriber.next_frame(stop_requested);

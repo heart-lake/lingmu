@@ -1,11 +1,11 @@
-#include "tracker_controller.h"
+#include "controller.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <stdexcept>
 
-namespace lingmu {
+namespace lingmu::tracker {
 
 std::optional<DetectionBox> select_target(const DetectionResult& detections) {
     if (detections.target() != "person" || detections.boxes().empty())
@@ -53,7 +53,7 @@ double calculate_angular_velocity(double error_pixels,
                       -parameters.max_speed_deg_s, parameters.max_speed_deg_s);
 }
 
-TrackerController::TrackerController(const TrackerParameters& parameters,
+Controller::Controller(const Parameters& parameters,
                                      std::int64_t now_us)
     : parameters_(parameters), last_call_us_(now_us), input_reset_us_(now_us) {
     if (now_us < 0 || parameters_.detection_timeout_us <= 0 ||
@@ -65,7 +65,7 @@ TrackerController::TrackerController(const TrackerParameters& parameters,
     calculate_angular_velocity(0, parameters_.tilt_control);
 }
 
-void TrackerController::set_control_parameters(
+void Controller::set_control_parameters(
     const PControlParameters& pan_control,
     const PControlParameters& tilt_control) {
     // 复用启动时的校验规则；两轴都通过后再写入，失败时保留整组旧值。
@@ -75,21 +75,21 @@ void TrackerController::set_control_parameters(
     parameters_.tilt_control = tilt_control;
 }
 
-void TrackerController::observe_time(std::int64_t now_us) {
+void Controller::observe_time(std::int64_t now_us) {
     if (now_us < last_call_us_)
         throw std::invalid_argument("tracker time must not move backwards");
     last_call_us_ = now_us;
 }
 
-void TrackerController::reset_inputs(std::int64_t now_us) {
+void Controller::reset_inputs(std::int64_t now_us) {
     detection_input_.reset();
     manual_input_.reset();
     input_reset_us_ = now_us;
 }
 
-void TrackerController::set_mode(TrackerMode mode, std::int64_t now_us) {
+void Controller::set_mode(Mode mode, std::int64_t now_us) {
     observe_time(now_us);
-    if (mode != TrackerMode::Manual && mode != TrackerMode::Auto)
+    if (mode != Mode::Manual && mode != Mode::Auto)
         throw std::invalid_argument("invalid tracker mode");
     if (mode == mode_ && !stop_active_)
         return;
@@ -99,19 +99,19 @@ void TrackerController::set_mode(TrackerMode mode, std::int64_t now_us) {
     reset_inputs(now_us);
 }
 
-void TrackerController::stop(std::int64_t now_us) {
+void Controller::stop(std::int64_t now_us) {
     observe_time(now_us);
     stop_active_ = true;
     reset_inputs(now_us);
 }
 
-void TrackerController::clear_inputs(std::int64_t now_us) {
+void Controller::clear_inputs(std::int64_t now_us) {
     observe_time(now_us);
     reset_inputs(now_us);
 }
 
-bool TrackerController::input_is_fresh(std::int64_t now_us) const {
-    if (mode_ == TrackerMode::Auto)
+bool Controller::input_is_fresh(std::int64_t now_us) const {
+    if (mode_ == Mode::Auto)
         return detection_input_ && detection_input_->error &&
             now_us - detection_input_->capture_timestamp_us <
                 parameters_.detection_timeout_us;
@@ -119,10 +119,10 @@ bool TrackerController::input_is_fresh(std::int64_t now_us) const {
         parameters_.manual_timeout_us;
 }
 
-bool TrackerController::submit_detection(const DetectionResult& detection,
+bool Controller::submit_detection(const DetectionResult& detection,
                                          std::int64_t now_us) {
     observe_time(now_us);
-    if (mode_ != TrackerMode::Auto || stop_active_)
+    if (mode_ != Mode::Auto || stop_active_)
         return false;
 
     const auto timestamp = detection.capture_timestamp_us();
@@ -144,11 +144,11 @@ bool TrackerController::submit_detection(const DetectionResult& detection,
     return true;
 }
 
-bool TrackerController::submit_manual_velocity(double pan_deg_s,
+bool Controller::submit_manual_velocity(double pan_deg_s,
                                                double tilt_deg_s,
                                                std::int64_t now_us) {
     observe_time(now_us);
-    if (mode_ != TrackerMode::Manual || stop_active_)
+    if (mode_ != Mode::Manual || stop_active_)
         return false;
     if (!std::isfinite(pan_deg_s) || !std::isfinite(tilt_deg_s))
         throw std::invalid_argument("manual velocity must be finite");
@@ -157,12 +157,12 @@ bool TrackerController::submit_manual_velocity(double pan_deg_s,
     return true;
 }
 
-TrackerVelocity TrackerController::update(std::int64_t now_us) {
+Velocity Controller::update(std::int64_t now_us) {
     observe_time(now_us);
     if (stop_active_ || !input_is_fresh(now_us))
         return {};
 
-    if (mode_ == TrackerMode::Auto) {
+    if (mode_ == Mode::Auto) {
         const auto& error = *detection_input_->error;
         return {
             calculate_angular_velocity(error.x, parameters_.pan_control),
@@ -176,4 +176,4 @@ TrackerVelocity TrackerController::update(std::int64_t now_us) {
         std::clamp(manual_input_->tilt_deg_s, -tilt_limit, tilt_limit)};
 }
 
-}  // namespace lingmu
+}  // namespace lingmu::tracker

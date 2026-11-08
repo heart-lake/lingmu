@@ -1,7 +1,7 @@
 #include "dds_detection_subscriber.h"
 #include "logging.h"
-#include "tracker_config.h"
-#include "tracker_controller.h"
+#include "config.h"
+#include "controller.h"
 
 #include <atomic>
 #include <cerrno>
@@ -51,19 +51,19 @@ std::int64_t to_microseconds(const timespec& time) {
 int run() {
     spdlog::info("Tracker starting");
     install_stop_handlers();
-    const auto config = lingmu::TrackerConfig::load("config/tracker.json");
+    const auto config = lingmu::tracker::Config::load("config/tracker.json");
     spdlog::info("Configuration loaded from config/tracker.json");
     config.log_info();
 
-    lingmu::DDSDetectionSubscriber detection_subscriber;
+    lingmu::tracker::DDSDetectionSubscriber detection_subscriber;
     detection_subscriber.log_info();
     auto next_update = monotonic_time();
     const auto started_us = to_microseconds(next_update);
-    lingmu::TrackerController controller(config.parameters, started_us);
+    lingmu::tracker::Controller controller(config.parameters, started_us);
     // 本地自动跟踪阶段直接选择 AUTO，后续再接入外部模式切换。
-    controller.set_mode(lingmu::TrackerMode::Auto, started_us);
-    auto& gimbal = lingmu::Gimbal::instance(config.gimbal);
-    gimbal.set_error_callback([](const lingmu::GimbalError& error) {
+    controller.set_mode(lingmu::tracker::Mode::Auto, started_us);
+    auto& gimbal = lingmu::tracker::Gimbal::instance(config.gimbal);
+    gimbal.set_error_callback([](const lingmu::tracker::GimbalError& error) {
         // 通信线程只报告异常；控制器仍由主线程独占。
         spdlog::warn("Gimbal error: code={}, message={}",
                      static_cast<unsigned>(error.code), error.message);
@@ -131,7 +131,7 @@ int run() {
                          "pan_deg_s={:.3f}, tilt_deg_s={:.3f}, "
                          "updates={}, rate_hz={:.1f}, gimbal_ready={}, "
                          "detections_received={}, detections_accepted={}",
-                         controller.mode() == lingmu::TrackerMode::Manual ?
+                         controller.mode() == lingmu::tracker::Mode::Manual ?
                              "MANUAL" : "AUTO",
                          controller.stop_active(), velocity.pan_deg_s,
                          velocity.tilt_deg_s, updates, actual_hz,

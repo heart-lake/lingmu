@@ -1,13 +1,13 @@
-#include "detector_config.h"
+#include "config.h"
 
 #include <cmath>
 #include <fstream>
 #include <nlohmann/json.hpp>
 #include <stdexcept>
 
-namespace lingmu {
+namespace lingmu::detector {
 
-DetectorConfig DetectorConfig::load(const std::filesystem::path& path) {
+Config Config::load(const std::filesystem::path& path) {
     std::ifstream input(path);
     if (!input)
         throw std::runtime_error(path.string() + ": cannot open configuration file; run detector from the project root");
@@ -15,7 +15,7 @@ DetectorConfig DetectorConfig::load(const std::filesystem::path& path) {
         const auto document = nlohmann::json::parse(input);
         if (input.bad()) throw std::runtime_error("failed while reading configuration file");
         if (!document.is_object()) throw std::invalid_argument("root: must be a JSON object");
-        DetectorConfig config;
+        Config config;
         // at 要求字段存在，get<std::string> 要求值是字符串，不提供隐式默认值。
         config.model = document.at("model").get<std::string>();
         config.target = document.at("target").get<std::string>();
@@ -34,13 +34,13 @@ DetectorConfig DetectorConfig::load(const std::filesystem::path& path) {
     }
 }
 
-void DetectorConfig::validate_path(const std::string& value, const char* field) {
+void Config::validate_path(const std::string& value, const char* field) {
     if (value.find_first_not_of(" \t\r\n") == std::string::npos ||
         value.find('\0') != std::string::npos)
         throw std::invalid_argument(std::string(field) + ": must be a non-empty path without NUL bytes");
 }
 
-void DetectorConfig::validate() const {
+void Config::validate() const {
     validate_path(model, "model");
     if (!std::isfinite(confidence_threshold) || confidence_threshold < 0.0F ||
         confidence_threshold > 1.0F)
@@ -49,4 +49,4 @@ void DetectorConfig::validate() const {
         throw std::invalid_argument("nms_threshold: must be between 0 and 1");
 }
 
-}  // namespace lingmu
+}  // namespace lingmu::detector

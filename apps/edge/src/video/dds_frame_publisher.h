@@ -4,7 +4,7 @@
 
 #include <dds/dds.hpp>
 
-namespace lingmu {
+namespace lingmu::video {
 
 class DDSFramePublisher {
 public:
@@ -21,4 +21,4 @@ private:
     dds::pub::DataWriter<FrameDescriptor> writer_;
 };
 
-}  // namespace lingmu
+}  // namespace lingmu::video

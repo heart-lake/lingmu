@@ -1,4 +1,4 @@
-#include "video_config.h"
+#include "config.h"
 
 #include <fstream>
 #include <limits>
@@ -6,7 +6,7 @@
 #include <spdlog/spdlog.h>
 #include <stdexcept>
 
-namespace lingmu {
+namespace lingmu::video {
 namespace {
 
 using Json = nlohmann::json;
@@ -46,7 +46,7 @@ std::uint32_t read_u32(const Json& document, const char* name) {
 
 }  // namespace
 
-VideoConfig VideoConfig::load(const std::filesystem::path& path) {
+Config Config::load(const std::filesystem::path& path) {
     std::ifstream input(path);
     if (!input)
         throw std::runtime_error(path.string() + ": cannot open configuration file; run video from the project root");
@@ -55,7 +55,7 @@ VideoConfig VideoConfig::load(const std::filesystem::path& path) {
         const auto document = Json::parse(input);
         if (input.bad()) throw std::runtime_error("failed while reading configuration file");
         if (!document.is_object()) throw std::invalid_argument("root: must be a JSON object");
-        VideoConfig config;
+        Config config;
         config.device = read_string(document, "device");
         config.output = read_string(document, "output");
         config.signaling_server_url = read_string(document, "signaling_server_url");
@@ -76,19 +76,19 @@ VideoConfig VideoConfig::load(const std::filesystem::path& path) {
     }
 }
 
-void VideoConfig::validate_path(const std::string& value, const char* field) {
+void Config::validate_path(const std::string& value, const char* field) {
     if (value.empty() || value.find_first_not_of(" \t\r\n") == std::string::npos)
         throw std::invalid_argument(std::string(field) + ": must be a non-empty path");
     if (value.find('\0') != std::string::npos)
         throw std::invalid_argument(std::string(field) + ": must not contain a NUL byte");
 }
 
-void VideoConfig::validate_positive(std::uint32_t value, const char* field) {
+void Config::validate_positive(std::uint32_t value, const char* field) {
     if (value == 0 || value > static_cast<std::uint32_t>(std::numeric_limits<std::int32_t>::max()))
         throw std::invalid_argument(std::string(field) + ": must be between 1 and 2147483647");
 }
 
-void VideoConfig::validate() const {
+void Config::validate() const {
     validate_path(device, "device");
     validate_path(output, "output");
     const bool ws_url = signaling_server_url.rfind("ws://", 0) == 0 && signaling_server_url.size() > 5;
@@ -123,7 +123,7 @@ void VideoConfig::validate() const {
     validate_positive(shared_memory_slots, "shared_memory_slots");
 }
 
-void VideoConfig::log_info() const {
+void Config::log_info() const {
     spdlog::info("Video signaling: {}", signaling_server_url);
     spdlog::info("Video capture: device={}, image={}x{}, format=YUYV, fps={}, "
                  "rotation={} degrees, buffers={}",
@@ -138,4 +138,4 @@ void VideoConfig::log_info() const {
         spdlog::info("Encoded frame limit: {}", frames);
 }
 
-}  // namespace lingmu
+}  // namespace lingmu::video

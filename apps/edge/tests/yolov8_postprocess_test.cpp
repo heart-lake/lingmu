@@ -13,17 +13,17 @@
 
 namespace {
 
-static_assert(std::is_same_v<decltype(lingmu::DetectionCandidate::left), std::int32_t>);
-static_assert(std::is_same_v<decltype(lingmu::DetectionCandidate::top), std::int32_t>);
-static_assert(std::is_same_v<decltype(lingmu::DetectionCandidate::right), std::int32_t>);
-static_assert(std::is_same_v<decltype(lingmu::DetectionCandidate::bottom), std::int32_t>);
-static_assert(std::is_same_v<decltype(lingmu::DetectionCandidate::score), float>);
+static_assert(std::is_same_v<decltype(lingmu::detector::DetectionCandidate::left), std::int32_t>);
+static_assert(std::is_same_v<decltype(lingmu::detector::DetectionCandidate::top), std::int32_t>);
+static_assert(std::is_same_v<decltype(lingmu::detector::DetectionCandidate::right), std::int32_t>);
+static_assert(std::is_same_v<decltype(lingmu::detector::DetectionCandidate::bottom), std::int32_t>);
+static_assert(std::is_same_v<decltype(lingmu::detector::DetectionCandidate::score), float>);
 
-lingmu::InferenceResult empty_prediction() {
-    lingmu::InferenceResult prediction;
+lingmu::detector::InferenceResult empty_prediction() {
+    lingmu::detector::InferenceResult prediction;
     for (const std::uint32_t grid : {80U, 40U, 20U}) {
         for (const std::uint32_t channels : {64U, 80U, 1U}) {
-            lingmu::OutputTensor tensor;
+            lingmu::detector::OutputTensor tensor;
             tensor.shape = {1, channels, grid, grid};
             tensor.layout = RKNN_TENSOR_NCHW;
             tensor.values.resize(channels * grid * grid, 0.0F);
@@ -33,18 +33,18 @@ lingmu::InferenceResult empty_prediction() {
     return prediction;
 }
 
-float& value_at(lingmu::OutputTensor& tensor, int channel, int row, int column) {
+float& value_at(lingmu::detector::OutputTensor& tensor, int channel, int row, int column) {
     const auto height = tensor.shape[2];
     const auto width = tensor.shape[3];
     return tensor.values[channel * height * width + row * width + column];
 }
 
-void set_score(lingmu::InferenceResult& prediction, int branch, int row, int column,
+void set_score(lingmu::detector::InferenceResult& prediction, int branch, int row, int column,
                int category, float score) {
     value_at(prediction.outputs[branch * 3 + 1], category, row, column) = score;
 }
 
-void set_distances(lingmu::InferenceResult& prediction, int branch, int row, int column,
+void set_distances(lingmu::detector::InferenceResult& prediction, int branch, int row, int column,
                    const std::array<int, 4>& distances, float peak = 0.0F) {
     auto& tensor = prediction.outputs[branch * 3];
     // 每边只有目标档位的权重接近 1，使解码距离近似为指定整数。
@@ -55,7 +55,7 @@ void set_distances(lingmu::InferenceResult& prediction, int branch, int row, int
     }
 }
 
-void expect_box(const lingmu::DetectionCandidate& box,
+void expect_box(const lingmu::detector::DetectionCandidate& box,
                 std::int32_t left, std::int32_t top,
                 std::int32_t right, std::int32_t bottom, float score) {
     if (box.left != left || box.top != top || box.right != right || box.bottom != bottom ||
@@ -63,7 +63,7 @@ void expect_box(const lingmu::DetectionCandidate& box,
         throw std::runtime_error("candidate coordinates or score differ from the hand calculation");
 }
 
-void expect_count(const lingmu::DetectionCandidates& candidates, std::size_t count) {
+void expect_count(const lingmu::detector::DetectionCandidates& candidates, std::size_t count) {
     if (candidates.boxes.size() != count)
         throw std::runtime_error("unexpected candidate count: " +
                                  std::to_string(candidates.boxes.size()));
@@ -88,7 +88,7 @@ void check_distances_and_strides() {
     set_score(prediction, 2, 2, 3, 0, 0.70F);
     set_distances(prediction, 2, 2, 3, {1, 1, 2, 3});
 
-    const auto candidates = lingmu::YoloV8Postprocess("person", 0.25F, 0.45F)
+    const auto candidates = lingmu::detector::YoloV8Postprocess("person", 0.25F, 0.45F)
         .decode(prediction, 640, 640, 640, 640, {});
     if (candidates.target != "person")
         throw std::runtime_error("candidate result lost the configured target");
@@ -108,7 +108,7 @@ void check_weighted_distance() {
 
     // exp(0):exp(log(3))=1:3，因此距离为 3*0.25+4*0.75=3.75，而非最大分数所在的 4。
     // 参考点 (244,164)，步长 8：四边距离都是 3.75*8=30 像素。
-    const auto candidates = lingmu::YoloV8Postprocess("person", 0.25F, 0.45F)
+    const auto candidates = lingmu::detector::YoloV8Postprocess("person", 0.25F, 0.45F)
         .decode(prediction, 640, 640, 640, 640, {});
     expect_count(candidates, 1);
     expect_box(candidates.boxes[0], 214, 134, 274, 194, 0.90F);
@@ -118,7 +118,7 @@ void check_decoded_integer_coordinates() {
     auto prediction = empty_prediction();
     set_score(prediction, 0, 20, 30, 0, 0.90F);
     set_distances(prediction, 0, 20, 30, {5, 10, 6, 12});
-    const lingmu::YoloV8Postprocess postprocess("person", 0.25F, 0.45F);
+    const lingmu::detector::YoloV8Postprocess postprocess("person", 0.25F, 0.45F);
     // 模型框 [204,84,292,260] / 8 = [25.5,10.5,36.5,32.5]，恰好 0.5 进位。
     const auto halves = postprocess.decode(prediction, 640, 640, 80, 80, {8.0F, 0, 0});
     expect_count(halves, 1);
@@ -146,7 +146,7 @@ void check_rounding_bounds_and_empty_boxes() {
     set_distances(prediction, 0, 0, 0, {2, 2, 2, 2});
     set_score(prediction, 0, 79, 79, 0, 0.80F);
     set_distances(prediction, 0, 79, 79, {2, 2, 2, 2});
-    const lingmu::YoloV8Postprocess postprocess("person", 0.25F, 0.45F);
+    const lingmu::detector::YoloV8Postprocess postprocess("person", 0.25F, 0.45F);
     const auto edges = postprocess.decode(prediction, 640, 640, 80, 80, {8.0F, 0, 0});
     expect_count(edges, 2);
     // 原图边界分别为 [-1.5,-1.5,2.5,2.5] 和 [77.5,77.5,81.5,81.5]。
@@ -180,7 +180,7 @@ void check_rounding_before_nms() {
     set_distances(prediction, 0, 20, 20, {4, 4, 7, 7});
     set_score(prediction, 0, 20, 24, 0, 0.80F);
     set_distances(prediction, 0, 20, 24, {4, 4, 7, 7});
-    const lingmu::YoloV8Postprocess postprocess("person", 0.25F, 0.45F);
+    const lingmu::detector::YoloV8Postprocess postprocess("person", 0.25F, 0.45F);
     auto candidates = postprocess.decode(prediction, 640, 640, 100, 100, {6.4F, 0, 0});
     expect_count(candidates, 2);
     expect_box(candidates.boxes[0], 21, 21, 34, 34, 0.90F);
@@ -200,19 +200,19 @@ void check_target_and_threshold() {
     set_score(prediction, 0, 23, 30, 5, 0.75F);  // COCO 类别编号 5 是 bus。
     set_distances(prediction, 0, 23, 30, {1, 1, 1, 1});
 
-    const auto people = lingmu::YoloV8Postprocess("person", 0.25F, 0.45F)
+    const auto people = lingmu::detector::YoloV8Postprocess("person", 0.25F, 0.45F)
         .decode(prediction, 640, 640, 640, 640, {});
     expect_count(people, 1);
     expect_box(people.boxes[0], 236, 172, 252, 188, 0.90F);
 
-    const auto buses = lingmu::YoloV8Postprocess("bus", 0.25F, 0.45F)
+    const auto buses = lingmu::detector::YoloV8Postprocess("bus", 0.25F, 0.45F)
         .decode(prediction, 640, 640, 640, 640, {});
     if (buses.target != "bus")
         throw std::runtime_error("configured bus target was not preserved");
     expect_count(buses, 1);
     expect_box(buses.boxes[0], 236, 180, 252, 196, 0.75F);
 
-    expect_rejected("unknown target", [] { lingmu::YoloV8Postprocess("unknown", 0.25F, 0.45F); });
+    expect_rejected("unknown target", [] { lingmu::detector::YoloV8Postprocess("unknown", 0.25F, 0.45F); });
 }
 
 void check_early_exit_and_ties() {
@@ -237,7 +237,7 @@ void check_early_exit_and_ties() {
     set_score(prediction, 0, 23, 30, 5, 0.70F);
     set_score(prediction, 0, 23, 30, 16, 0.80F);
 
-    const auto candidates = lingmu::YoloV8Postprocess("bus", 0.25F, 0.45F)
+    const auto candidates = lingmu::detector::YoloV8Postprocess("bus", 0.25F, 0.45F)
         .decode(prediction, 640, 640, 640, 640, {});
     expect_count(candidates, 2);
     expect_box(candidates.boxes[0], 236, 156, 252, 172, 0.90F);
@@ -249,20 +249,20 @@ void check_large_logits_and_clipped_coordinates() {
     set_score(prediction, 0, 0, 0, 0, 0.90F);
     // exp(1000) 会溢出；稳定的 Softmax 应先减去最大分数。
     set_distances(prediction, 0, 0, 0, {1, 2, 3, 4}, 1000.0F);
-    const auto candidates = lingmu::YoloV8Postprocess("person", 0.25F, 0.45F)
+    const auto candidates = lingmu::detector::YoloV8Postprocess("person", 0.25F, 0.45F)
         .decode(prediction, 640, 640, 640, 640, {});
     expect_count(candidates, 1);
     expect_box(candidates.boxes[0], 0, 0, 28, 36, 0.90F);
 }
 
 void check_nms_scores_and_greedy_selection() {
-    lingmu::DetectionCandidates candidates{"person", {
+    lingmu::detector::DetectionCandidates candidates{"person", {
         {1, 1, 11, 11, 0.80F},
         {100, 100, 110, 110, 0.70F},
         {0, 0, 10, 10, 0.90F},
         {0, 0, 10, 10, 0.60F}
     }};
-    lingmu::YoloV8Postprocess("person", 0.25F, 0.45F).suppress(candidates);
+    lingmu::detector::YoloV8Postprocess("person", 0.25F, 0.45F).suppress(candidates);
     expect_count(candidates, 2);
     if (candidates.target != "person")
         throw std::runtime_error("NMS lost the configured target");
@@ -270,57 +270,57 @@ void check_nms_scores_and_greedy_selection() {
     expect_box(candidates.boxes[1], 100, 100, 110, 110, 0.70F);
 
     // A/B、B/C 的 IoU 都为 3/7，A/C 为 1/9；B 被 A 去除后不能再去除 C。
-    lingmu::DetectionCandidates chain{"person", {
+    lingmu::detector::DetectionCandidates chain{"person", {
         {0, 0, 10, 10, 0.90F},
         {4, 0, 14, 10, 0.80F},
         {8, 0, 18, 10, 0.70F}
     }};
-    lingmu::YoloV8Postprocess("person", 0.25F, 0.30F).suppress(chain);
+    lingmu::detector::YoloV8Postprocess("person", 0.25F, 0.30F).suppress(chain);
     expect_count(chain, 2);
     expect_box(chain.boxes[0], 0, 0, 10, 10, 0.90F);
     expect_box(chain.boxes[1], 8, 0, 18, 10, 0.70F);
 
     // 面积超过 int32 范围，IoU 应仍为 3/5，去除低分框。
-    lingmu::DetectionCandidates large{"person", {
+    lingmu::detector::DetectionCandidates large{"person", {
         {0, 0, 100000, 100000, 0.90F},
         {25000, 0, 125000, 100000, 0.80F}
     }};
-    lingmu::YoloV8Postprocess("person", 0.25F, 0.45F).suppress(large);
+    lingmu::detector::YoloV8Postprocess("person", 0.25F, 0.45F).suppress(large);
     expect_count(large, 1);
     expect_box(large.boxes[0], 0, 0, 100000, 100000, 0.90F);
 }
 
 void check_nms_threshold_and_ties() {
     // 每个框面积为 6，重叠面积为 4，并集为 8，因此 IoU 恰好等于 0.5。
-    const lingmu::DetectionCandidates original{"person", {
+    const lingmu::detector::DetectionCandidates original{"person", {
         {0, 0, 3, 2, 0.90F}, {1, 0, 4, 2, 0.80F}
     }};
     auto at_threshold = original;
-    lingmu::YoloV8Postprocess("person", 0.25F, 0.50F).suppress(at_threshold);
+    lingmu::detector::YoloV8Postprocess("person", 0.25F, 0.50F).suppress(at_threshold);
     expect_count(at_threshold, 2);  // 只有严格大于门槛才去除。
 
     auto above_threshold = original;
-    lingmu::YoloV8Postprocess("person", 0.25F, 0.49F).suppress(above_threshold);
+    lingmu::detector::YoloV8Postprocess("person", 0.25F, 0.49F).suppress(above_threshold);
     expect_count(above_threshold, 1);
     expect_box(above_threshold.boxes[0], 0, 0, 3, 2, 0.90F);
 
-    lingmu::DetectionCandidates tied{"person", {
+    lingmu::detector::DetectionCandidates tied{"person", {
         {1, 1, 11, 11, 0.80F}, {0, 0, 10, 10, 0.80F}
     }};
-    lingmu::YoloV8Postprocess("person", 0.25F, 0.45F).suppress(tied);
+    lingmu::detector::YoloV8Postprocess("person", 0.25F, 0.45F).suppress(tied);
     expect_count(tied, 1);
     expect_box(tied.boxes[0], 1, 1, 11, 11, 0.80F);  // 同分保留原顺序中靠前的框。
 
-    lingmu::DetectionCandidates touching{"person", {
+    lingmu::detector::DetectionCandidates touching{"person", {
         {0, 0, 10, 10, 0.90F}, {10, 0, 20, 10, 0.80F}
     }};
-    lingmu::YoloV8Postprocess("person", 0.25F, 0.0F).suppress(touching);
+    lingmu::detector::YoloV8Postprocess("person", 0.25F, 0.0F).suppress(touching);
     expect_count(touching, 2);  // 仅边界接触时 IoU 为 0。
 
-    lingmu::DetectionCandidates identical{"person", {
+    lingmu::detector::DetectionCandidates identical{"person", {
         {0, 0, 10, 10, 0.90F}, {0, 0, 10, 10, 0.80F}
     }};
-    lingmu::YoloV8Postprocess("person", 0.25F, 1.0F).suppress(identical);
+    lingmu::detector::YoloV8Postprocess("person", 0.25F, 1.0F).suppress(identical);
     expect_count(identical, 2);  // IoU=1 也没有严格超过门槛 1。
 }
 
@@ -335,7 +335,7 @@ void check_decode_clipping_and_empty_results() {
     set_score(prediction, 0, 11, 11, 0, 0.60F);
     set_distances(prediction, 0, 11, 11, {1, 0, 1, 0});  // 高度为零。
 
-    const lingmu::YoloV8Postprocess postprocess("person", 0.25F, 0.45F);
+    const lingmu::detector::YoloV8Postprocess postprocess("person", 0.25F, 0.45F);
     const auto candidates = postprocess.decode(prediction, 640, 640, 640, 640, {});
     expect_count(candidates, 2);
     expect_box(candidates.boxes[0], 0, 0, 28, 36, 0.90F);
@@ -351,7 +351,7 @@ void check_decode_clipping_and_empty_results() {
         postprocess.decode(prediction, 640, 640, 640, 480, {0.0F, 0, 80});
     });
 
-    lingmu::DetectionCandidates empty{"person", {}};
+    lingmu::detector::DetectionCandidates empty{"person", {}};
     postprocess.suppress(empty);
     expect_count(empty, 0);
 }
@@ -364,7 +364,7 @@ void check_clipping_before_nms() {
     set_score(prediction, 0, 0, 1, 0, 0.80F);
     set_distances(prediction, 0, 0, 1, {2, 1, 0, 1});
 
-    const lingmu::YoloV8Postprocess postprocess("person", 0.25F, 0.45F);
+    const lingmu::detector::YoloV8Postprocess postprocess("person", 0.25F, 0.45F);
     auto candidates = postprocess.decode(prediction, 640, 640, 640, 640, {});
     expect_count(candidates, 2);
     expect_box(candidates.boxes[0], 0, 0, 12, 12, 0.90F);
@@ -379,7 +379,7 @@ void check_letterbox_coordinates_and_scale() {
     auto prediction = empty_prediction();
     set_score(prediction, 0, 20, 30, 0, 0.90F);
     set_distances(prediction, 0, 20, 30, {5, 10, 6, 12});
-    const lingmu::YoloV8Postprocess postprocess("person", 0.25F, 0.45F);
+    const lingmu::detector::YoloV8Postprocess postprocess("person", 0.25F, 0.45F);
     // 模型坐标为 [204,84,292,260]；当前摄像头上下各补 80 行。
     const auto landscape = postprocess.decode(prediction, 640, 640, 640, 480, {1.0F, 0, 80});
     expect_count(landscape, 1);
@@ -418,7 +418,7 @@ void check_letterbox_clipping_before_nms() {
     set_score(prediction, 0, 79, 30, 0, 0.60F);
     set_distances(prediction, 0, 79, 30, {1, 1, 1, 1});
 
-    const lingmu::YoloV8Postprocess postprocess("person", 0.25F, 0.45F);
+    const lingmu::detector::YoloV8Postprocess postprocess("person", 0.25F, 0.45F);
     auto candidates = postprocess.decode(prediction, 640, 640, 640, 480, {1.0F, 0, 80});
     expect_count(candidates, 2);
     expect_box(candidates.boxes[0], 0, 0, 12, 4, 0.90F);
@@ -430,7 +430,7 @@ void check_letterbox_clipping_before_nms() {
 
 void check_invalid_outputs() {
     const auto prediction = empty_prediction();
-    const lingmu::YoloV8Postprocess decoder("person", 0.25F, 0.45F);
+    const lingmu::detector::YoloV8Postprocess decoder("person", 0.25F, 0.45F);
     expect_rejected("output count", [&] {
         auto invalid = prediction;
         invalid.outputs.pop_back();

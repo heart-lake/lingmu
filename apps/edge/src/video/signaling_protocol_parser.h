@@ -3,10 +3,10 @@
 #include <string>
 #include <variant>
 
-namespace lingmu {
+namespace lingmu::video {
 
 // video 端自定义信令的消息格式；不管理连接状态，也不解析 SDP 内部内容。
-class VideoSignalingProtocolParser {
+class SignalingProtocolParser {
 public:
     struct Registered {};
     struct ServerError {
@@ -27,4 +27,4 @@ public:
     std::string make_offer(const std::string& sdp) const;
 };
 
-}  // namespace lingmu
+}  // namespace lingmu::video

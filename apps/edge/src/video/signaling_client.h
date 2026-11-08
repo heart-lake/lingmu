@@ -1,6 +1,6 @@
 #pragma once
 
-#include "video_signaling_protocol_parser.h"
+#include "signaling_protocol_parser.h"
 
 #include <atomic>
 #include <mutex>
@@ -8,16 +8,16 @@
 #include <rtc/websocket.hpp>
 #include <string>
 
-namespace lingmu {
+namespace lingmu::video {
 
 // video 的信令客户端；连接成功后登记身份，登记完成后才允许发送信令。
 // 网络回调只解析并保存消息，主线程取出后操作 PeerConnection。
-class VideoSignalingClient {
+class SignalingClient {
 public:
-    VideoSignalingClient();
-    ~VideoSignalingClient();
-    VideoSignalingClient(const VideoSignalingClient&) = delete;
-    VideoSignalingClient& operator=(const VideoSignalingClient&) = delete;
+    SignalingClient();
+    ~SignalingClient();
+    SignalingClient(const SignalingClient&) = delete;
+    SignalingClient& operator=(const SignalingClient&) = delete;
 
     // 异步连接；登记结果通过日志报告，is_registered() 表示当前是否可发送。
     void connect(const std::string& url);
@@ -35,8 +35,8 @@ private:
     std::atomic_bool preview_requested_{false};
     std::mutex answer_mutex_;
     std::optional<std::string> pending_answer_;
-    VideoSignalingProtocolParser protocol_parser_;
+    SignalingProtocolParser protocol_parser_;
     rtc::WebSocket socket_;
 };
 
-}  // namespace lingmu
+}  // namespace lingmu::video

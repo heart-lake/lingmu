@@ -1,4 +1,4 @@
-#include "tracker_config.h"
+#include "config.h"
 
 #include <cerrno>
 #include <cstdlib>
@@ -12,7 +12,7 @@
 #include <system_error>
 #include <unistd.h>
 
-namespace lingmu {
+namespace lingmu::tracker {
 namespace {
 
 using Json = nlohmann::json;
@@ -45,7 +45,7 @@ double read_axis_number(const Json& document, const char* axis,
 
 }  // namespace
 
-TrackerConfig TrackerConfig::load(const std::filesystem::path& path) {
+Config Config::load(const std::filesystem::path& path) {
     std::ifstream input(path);
     if (!input)
         throw std::runtime_error(path.string() +
@@ -58,7 +58,7 @@ TrackerConfig TrackerConfig::load(const std::filesystem::path& path) {
         if (!document.is_object())
             throw std::invalid_argument("root: must be a JSON object");
 
-        TrackerConfig config;
+        Config config;
         config.control_period_us =
             read_milliseconds(document, "control_period_ms");
         config.parameters.detection_timeout_us =
@@ -92,7 +92,7 @@ TrackerConfig TrackerConfig::load(const std::filesystem::path& path) {
     }
 }
 
-void TrackerConfig::save(const std::filesystem::path& path) const {
+void Config::save(const std::filesystem::path& path) const {
     validate();
     // JSON 只接收整数毫秒；不能把内存中的微秒值截断后保存。
     for (const auto microseconds : {control_period_us,
@@ -154,7 +154,7 @@ void TrackerConfig::save(const std::filesystem::path& path) const {
     }
 }
 
-void TrackerConfig::validate_axis(const char* name,
+void Config::validate_axis(const char* name,
                                  const PControlParameters& control) {
     try {
         // 复用控制计算的规则，不在配置层另写一套数值校验。
@@ -164,7 +164,7 @@ void TrackerConfig::validate_axis(const char* name,
     }
 }
 
-void TrackerConfig::validate() const {
+void Config::validate() const {
     if (control_period_us <= 0 || parameters.detection_timeout_us <= 0 ||
         parameters.manual_timeout_us <= 0)
         throw std::invalid_argument(
@@ -182,7 +182,7 @@ void TrackerConfig::validate() const {
             "control_period_ms: must be less than gimbal timeouts");
 }
 
-void TrackerConfig::log_info() const {
+void Config::log_info() const {
     spdlog::info("Tracker timing: control_period={} ms, "
                  "detection_timeout={} ms, manual_timeout={} ms",
                  control_period_us / double(kMicrosecondsPerMillisecond),
@@ -207,4 +207,4 @@ void TrackerConfig::log_info() const {
                  gimbal.reconnect_interval_us / kMicrosecondsPerMillisecond);
 }
 
-}  // namespace lingmu
+}  // namespace lingmu::tracker

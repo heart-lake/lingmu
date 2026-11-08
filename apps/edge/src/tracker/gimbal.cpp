@@ -15,7 +15,7 @@
 #include <unistd.h>
 #include <utility>
 
-namespace lingmu {
+namespace lingmu::tracker {
 namespace {
 
 constexpr std::int64_t kRxStateTimeoutUs = 20000;
@@ -504,4 +504,4 @@ void Gimbal::run() noexcept {
     in_gimbal_worker = false;
 }
 
-}  // namespace lingmu
+}  // namespace lingmu::tracker

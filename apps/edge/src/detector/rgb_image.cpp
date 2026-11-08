@@ -14,7 +14,7 @@
 #include <stdexcept>
 #include <utility>
 
-namespace lingmu {
+namespace lingmu::detector {
 namespace {
 
 constexpr int kBoxLineWidth = 2;  // 向框内绘制两像素宽的线条。
@@ -81,4 +81,4 @@ void RgbImage::log_info() const {
                  width_, height_, STBI_rgb, size());
 }
 
-}  // namespace lingmu
+}  // namespace lingmu::detector

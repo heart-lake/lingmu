@@ -9,7 +9,7 @@
 #include <stdexcept>
 #include <utility>
 
-namespace lingmu {
+namespace lingmu::detector {
 
 RknnModel::RknnModel(std::string path) : path_(std::move(path)) {
     // size=0 表示传入文件路径，由 Runtime 读取模型；flag=0 使用默认初始化选项。
@@ -159,4 +159,4 @@ void InferenceResult::log_debug() const {
     }
 }
 
-}  // namespace lingmu
+}  // namespace lingmu::detector

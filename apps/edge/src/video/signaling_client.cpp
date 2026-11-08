@@ -1,4 +1,4 @@
-#include "video_signaling_client.h"
+#include "signaling_client.h"
 
 #include <exception>
 #include <spdlog/spdlog.h>
@@ -6,9 +6,9 @@
 #include <utility>
 #include <variant>
 
-namespace lingmu {
+namespace lingmu::video {
 
-VideoSignalingClient::VideoSignalingClient() {
+SignalingClient::SignalingClient() {
     socket_.onOpen([this]() {
         try {
             spdlog::info("Signaling WebSocket connected; registering as video");
@@ -39,7 +39,7 @@ VideoSignalingClient::VideoSignalingClient() {
     });
 }
 
-VideoSignalingClient::~VideoSignalingClient() {
+SignalingClient::~SignalingClient() {
     // 本版本的 resetCallbacks 等待正在执行的回调返回；此时成员和日志仍有效。
     socket_.resetCallbacks();
     registered_.store(false);
@@ -50,27 +50,27 @@ VideoSignalingClient::~VideoSignalingClient() {
     }
 }
 
-void VideoSignalingClient::connect(const std::string& url) {
+void SignalingClient::connect(const std::string& url) {
     spdlog::info("Connecting signaling WebSocket: {}", url);
     socket_.open(url);
 }
 
-bool VideoSignalingClient::is_registered() const {
+bool SignalingClient::is_registered() const {
     return registered_.load() && socket_.isOpen();
 }
 
-bool VideoSignalingClient::take_preview_request() {
+bool SignalingClient::take_preview_request() {
     return preview_requested_.exchange(false);
 }
 
-std::optional<std::string> VideoSignalingClient::take_answer() {
+std::optional<std::string> SignalingClient::take_answer() {
     std::lock_guard<std::mutex> lock(answer_mutex_);
     auto answer = std::move(pending_answer_);
     pending_answer_.reset();
     return answer;
 }
 
-void VideoSignalingClient::send_offer(const std::string& sdp) {
+void SignalingClient::send_offer(const std::string& sdp) {
     if (!is_registered())
         throw std::logic_error("cannot send signal before video registration completes");
 
@@ -78,9 +78,9 @@ void VideoSignalingClient::send_offer(const std::string& sdp) {
     socket_.send(protocol_parser_.make_offer(sdp));
 }
 
-void VideoSignalingClient::handle_message(const std::string& text) {
+void SignalingClient::handle_message(const std::string& text) {
     auto message = protocol_parser_.parse(text);
-    using Parser = VideoSignalingProtocolParser;
+    using Parser = SignalingProtocolParser;
 
     if (std::holds_alternative<Parser::Registered>(message)) {
         if (!socket_.isOpen())
@@ -106,4 +106,4 @@ void VideoSignalingClient::handle_message(const std::string& text) {
         spdlog::warn("Ignoring unsupported browser signal: {}", unsupported->type);
 }
 
-}  // namespace lingmu
+}  // namespace lingmu::video

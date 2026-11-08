@@ -10,7 +10,7 @@
 #include <system_error>
 #include <unistd.h>
 
-namespace lingmu {
+namespace lingmu::video {
 
 void CaptureSettings::log_info() const {
     spdlog::info("Camera configured: {}x{} YUYV, bytes_per_line={}, image_size={}, "
@@ -54,7 +54,7 @@ void V4l2Capture::log_capabilities(const v4l2_capability& capability) const {
     spdlog::info("Camera capabilities: single-planar video capture, streaming I/O");
 }
 
-CaptureSettings V4l2Capture::configure(const VideoConfig& config) {
+CaptureSettings V4l2Capture::configure(const Config& config) {
     v4l2_format format{};
     format.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     format.fmt.pix.width = config.width;
@@ -166,4 +166,4 @@ void V4l2Capture::log_frame(const v4l2_buffer& frame) const {
                   frame.index, frame.bytesused, frame.sequence);
 }
 
-}  // namespace lingmu
+}  // namespace lingmu::video

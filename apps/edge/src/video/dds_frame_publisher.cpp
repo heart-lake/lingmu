@@ -4,7 +4,7 @@
 
 #include <spdlog/spdlog.h>
 
-namespace lingmu {
+namespace lingmu::video {
 
 DDSFramePublisher::DDSFramePublisher()
     : participant_(kDdsDomainId),
@@ -28,4 +28,4 @@ void DDSFramePublisher::log_info() const {
                  kDdsDomainId, kFrameTopicName);
 }
 
-}  // namespace lingmu
+}  // namespace lingmu::video

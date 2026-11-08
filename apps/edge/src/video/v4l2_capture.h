@@ -1,6 +1,6 @@
 #pragma once
 
-#include "video_config.h"
+#include "config.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 
-namespace lingmu {
+namespace lingmu::video {
 
 struct CaptureSettings {
     v4l2_pix_format format{};
@@ -27,7 +27,7 @@ public:
 
     v4l2_capability query_capabilities() const;
     void log_capabilities(const v4l2_capability& capability) const;
-    CaptureSettings configure(const VideoConfig& config);
+    CaptureSettings configure(const Config& config);
     void prepare_buffers(std::uint32_t count);
     void log_buffers() const;
     void start();
@@ -49,4 +49,4 @@ private:
     bool streaming_ = false;
 };
 
-}  // namespace lingmu
+}  // namespace lingmu::video

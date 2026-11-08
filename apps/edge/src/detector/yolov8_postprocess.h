@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-namespace lingmu {
+namespace lingmu::detector {
 
 struct InferenceResult;
 struct OutputTensor;
@@ -49,4 +49,4 @@ private:
     float nms_threshold_;
 };
 
-}  // namespace lingmu
+}  // namespace lingmu::detector

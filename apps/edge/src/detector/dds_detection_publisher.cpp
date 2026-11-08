@@ -5,7 +5,7 @@
 
 #include <spdlog/spdlog.h>
 
-namespace lingmu {
+namespace lingmu::detector {
 
 DDSDetectionPublisher::DDSDetectionPublisher()
     : participant_(kDdsDomainId),
@@ -37,4 +37,4 @@ void DDSDetectionPublisher::log_info() const {
                  kDdsDomainId, kDetectionTopicName);
 }
 
-}  // namespace lingmu
+}  // namespace lingmu::detector

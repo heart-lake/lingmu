@@ -7,7 +7,7 @@
 #include <dds/dds.hpp>
 #include <optional>
 
-namespace lingmu {
+namespace lingmu::detector {
 
 class DDSFrameSubscriber {
 public:
@@ -27,4 +27,4 @@ private:
     dds::core::cond::WaitSet waitset_;
 };
 
-}  // namespace lingmu
+}  // namespace lingmu::detector

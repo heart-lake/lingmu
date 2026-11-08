@@ -12,15 +12,15 @@ class PeerConnection;
 class Track;
 }  // namespace rtc
 
-namespace lingmu {
+namespace lingmu::video {
 
 // 由 video 主线程管理的一条视频连接，负责生成 offer 并应用浏览器的 answer。
-class VideoPeerConnection {
+class PeerConnection {
 public:
-    VideoPeerConnection() = default;
-    ~VideoPeerConnection();
-    VideoPeerConnection(const VideoPeerConnection&) = delete;
-    VideoPeerConnection& operator=(const VideoPeerConnection&) = delete;
+    PeerConnection() = default;
+    ~PeerConnection();
+    PeerConnection(const PeerConnection&) = delete;
+    PeerConnection& operator=(const PeerConnection&) = delete;
 
     // 创建发送 H.264 的连接并开始收集候选；重复请求不创建第二条连接。
     void request_offer();
@@ -42,4 +42,4 @@ private:
     std::uint64_t frames_sent_ = 0;
 };
 
-}  // namespace lingmu
+}  // namespace lingmu::video

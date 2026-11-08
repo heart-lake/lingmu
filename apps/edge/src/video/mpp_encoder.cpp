@@ -12,14 +12,14 @@
 #include <string>
 #include <utility>
 
-namespace lingmu {
+namespace lingmu::video {
 namespace {
 
 constexpr std::size_t kMaxEncodedFrameSize = 16 * 1024 * 1024;
 
 }  // namespace
 
-MppEncoder::MppEncoder(const VideoConfig& config) {
+MppEncoder::MppEncoder(const Config& config) {
     // 沿用 MPP 的 CBR 示例：上限为目标码率的 106.25%，留出 6.25% 控制余量。
     const auto bitrate_max = std::uint64_t(config.bitrate) * 17 / 16;
     if (bitrate_max > std::numeric_limits<RK_S32>::max())
@@ -231,4 +231,4 @@ void MppEncoder::log_info() const {
                  get_setting("rc:bps_target"), get_setting("rc:gop"));
 }
 
-}  // namespace lingmu
+}  // namespace lingmu::video

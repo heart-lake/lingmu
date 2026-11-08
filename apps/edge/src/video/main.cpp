@@ -3,9 +3,9 @@
 #include "mpp_encoder.h"
 #include "rga_unit.h"
 #include "shared_frame_buffer.h"
-#include "video_config.h"
-#include "video_peer_connection.h"
-#include "video_signaling_client.h"
+#include "config.h"
+#include "peer_connection.h"
+#include "signaling_client.h"
 #include "v4l2_capture.h"
 
 #include <atomic>
@@ -38,20 +38,20 @@ int run() {
     spdlog::info("Video starting");
     install_stop_handlers();
 
-    const auto config = lingmu::VideoConfig::load("config/video.json");
+    const auto config = lingmu::video::Config::load("config/video.json");
     spdlog::info("Configuration loaded from config/video.json");
     config.log_info();
 
-    lingmu::VideoSignalingClient signaling_client;
-    lingmu::VideoPeerConnection peer_connection;
+    lingmu::video::SignalingClient signaling_client;
+    lingmu::video::PeerConnection peer_connection;
     signaling_client.connect(config.signaling_server_url);
 
     auto shared_frames = lingmu::SharedFrameBuffer::create(config.shared_memory_name,
         config.shared_memory_slots, config.width, config.height);
-    lingmu::DDSFramePublisher frame_publisher;
+    lingmu::video::DDSFramePublisher frame_publisher;
     frame_publisher.log_info();
 
-    lingmu::V4l2Capture camera(config.device);
+    lingmu::video::V4l2Capture camera(config.device);
     spdlog::info("Camera opened: {}", config.device);
     const auto capability = camera.query_capabilities();
     camera.log_capabilities(capability);
@@ -62,7 +62,7 @@ int run() {
     rga.log_info();
 
     std::int64_t capture_timestamp_us = 0;
-    lingmu::MppEncoder encoder(config);
+    lingmu::video::MppEncoder encoder(config);
     encoder.log_info();
     encoder.set_frame_handler([&peer_connection, &capture_timestamp_us](
         const std::uint8_t* data, std::size_t size) {
