@@ -37,8 +37,8 @@ void install_stop_handlers() {
 int run() {
     spdlog::info("Detector starting");
     install_stop_handlers();
-    const auto config = lingmu::detector::Config::load("config/detector.json");
-    spdlog::info("Configuration loaded from config/detector.json");
+    const auto& config = lingmu::detector::Config::instance();
+    spdlog::info("Configuration loaded from config/edge.json");
     lingmu::detector::YoloV8Postprocess postprocess(config.target, config.confidence_threshold,
                                                     config.nms_threshold);
     lingmu::detector::RknnModel model(config.model);
@@ -97,6 +97,7 @@ int main() {
     int exit_code = 0;
     try {
         lingmu::init_logging("detector");
+        lingmu::detector::Config::init("config/edge.json");
         exit_code = run();
     } catch (const std::exception& error) {
         spdlog::error("{}", error.what());

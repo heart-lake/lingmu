@@ -1,37 +1,59 @@
 #include "config.h"
+#include "config_json.h"
 
 #include <cmath>
 #include <fstream>
-#include <nlohmann/json.hpp>
+#include <memory>
 #include <stdexcept>
 
 namespace lingmu::detector {
+namespace {
+
+namespace config_json = lingmu::config_json;
+using Json = config_json::Json;
+
+std::unique_ptr<const Config> the_config;
+
+}  // namespace
 
 Config Config::load(const std::filesystem::path& path) {
     std::ifstream input(path);
     if (!input)
         throw std::runtime_error(path.string() + ": cannot open configuration file; run detector from the project root");
     try {
-        const auto document = nlohmann::json::parse(input);
+        const auto root = Json::parse(input);
         if (input.bad()) throw std::runtime_error("failed while reading configuration file");
-        if (!document.is_object()) throw std::invalid_argument("root: must be a JSON object");
+        if (!root.is_object()) throw std::invalid_argument("root: must be a JSON object");
+        const auto& section =
+            config_json::required_object(root, "detector");
         Config config;
-        // at 要求字段存在，get<std::string> 要求值是字符串，不提供隐式默认值。
-        config.model = document.at("model").get<std::string>();
-        config.target = document.at("target").get<std::string>();
-        const auto& threshold = document.at("confidence_threshold");
-        if (!threshold.is_number())
-            throw std::invalid_argument("confidence_threshold: must be a number");
-        config.confidence_threshold = threshold.get<float>();
-        const auto& nms_threshold = document.at("nms_threshold");
-        if (!nms_threshold.is_number())
-            throw std::invalid_argument("nms_threshold: must be a number");
-        config.nms_threshold = nms_threshold.get<float>();
+        // 公共读取函数要求字段存在且类型匹配，不提供隐式默认值。
+        config.model = config_json::read_string(section, "model");
+        config.target = config_json::read_string(section, "target");
+        config.confidence_threshold =
+            config_json::read_number<float>(section, "confidence_threshold");
+        config.nms_threshold =
+            config_json::read_number<float>(section, "nms_threshold");
         config.validate();
         return config;
     } catch (const std::exception& error) {
         throw std::runtime_error(path.string() + ": " + error.what());
     }
+}
+
+void Config::init(const std::filesystem::path& path) {
+    if (the_config)
+        throw std::logic_error("detector config has already been initialized");
+
+    std::unique_ptr<const Config> loaded =
+        std::make_unique<Config>(Config::load(path));
+    the_config = std::move(loaded);
+}
+
+const Config& Config::instance() {
+    if (!the_config)
+        throw std::logic_error("detector config is not initialized");
+    return *the_config;
 }
 
 void Config::validate_path(const std::string& value, const char* field) {

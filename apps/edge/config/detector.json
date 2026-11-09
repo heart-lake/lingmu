@@ -1,6 +1,0 @@
-{
-  "model": "assets/models/yolov8n_fp.rknn",
-  "target": "person",
-  "confidence_threshold": 0.8,
-  "nms_threshold": 0.45
-}

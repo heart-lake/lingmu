@@ -12,7 +12,11 @@ class Config {
 public:
     // JSON 时间以毫秒填写，加载后转换为微秒；所有字段必须存在。
     static Config load(const std::filesystem::path& path);
-    // 校验后写入同目录临时文件，完整写入并关闭后替换目标文件。
+    // main() 在启动业务线程前调用一次；重复初始化视为程序错误。
+    static void init(const std::filesystem::path& path);
+    // 返回进程内只读配置；初始化前访问是程序错误。
+    static const Config& instance();
+    // 独占配置锁后只替换 tracker 分节，再完整写入临时文件并原子替换。
     void save(const std::filesystem::path& path) const;
     void validate() const;
     void log_info() const;

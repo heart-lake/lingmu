@@ -42,6 +42,11 @@ set(JSON_BuildTests OFF CACHE BOOL "Build nlohmann/json tests")
 set(JSON_Install OFF CACHE BOOL "Install nlohmann/json")
 add_subdirectory(third_party/json EXCLUDE_FROM_ALL)
 
+add_library(lingmu_config_json STATIC src/common/config_json.cpp)
+target_include_directories(lingmu_config_json PUBLIC src/common)
+target_link_libraries(lingmu_config_json PUBLIC nlohmann_json::nlohmann_json)
+target_compile_options(lingmu_config_json PRIVATE -Wall -Wextra -Wpedantic)
+
 add_executable(tracker)
 file(GLOB TRACKER_SOURCES CONFIGURE_DEPENDS "src/tracker/*.cpp")
 target_sources(tracker PRIVATE ${TRACKER_SOURCES})
@@ -50,6 +55,7 @@ target_link_libraries(tracker PRIVATE
     CycloneDDS-CXX::ddscxx
     nlohmann_json::nlohmann_json
     lingmu_logging
+    lingmu_config_json
     Threads::Threads
 )
 target_compile_options(tracker PRIVATE -Wall -Wextra -Wpedantic)
@@ -98,6 +104,7 @@ target_link_libraries(detector PRIVATE
     RKNN::Runtime
     rga_unit
     nlohmann_json::nlohmann_json
+    lingmu_config_json
     lingmu_messages
     shared_frame_buffer
     CycloneDDS-CXX::ddscxx
@@ -131,6 +138,7 @@ target_include_directories(video SYSTEM PRIVATE third_party/mpp/inc)
 target_link_libraries(video PRIVATE
     lingmu_logging
     nlohmann_json::nlohmann_json
+    lingmu_config_json
     rockchip_mpp
     rga_unit
     shared_frame_buffer

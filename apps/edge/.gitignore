@@ -5,6 +5,9 @@
 /assets/*
 !/assets/manifest.json
 
+# 配置保存进程间的稳定锁文件
+/config/*.lock
+
 # 构建输出目录
 /build
 

@@ -51,8 +51,8 @@ std::int64_t to_microseconds(const timespec& time) {
 int run() {
     spdlog::info("Tracker starting");
     install_stop_handlers();
-    const auto config = lingmu::tracker::Config::load("config/tracker.json");
-    spdlog::info("Configuration loaded from config/tracker.json");
+    const auto& config = lingmu::tracker::Config::instance();
+    spdlog::info("Configuration loaded from config/edge.json");
     config.log_info();
 
     lingmu::tracker::DDSDetectionSubscriber detection_subscriber;
@@ -164,6 +164,7 @@ int main() {
     try {
         // 先初始化日志，再创建业务静态单例，退出时业务单例先析构。
         lingmu::init_logging("tracker");
+        lingmu::tracker::Config::init("config/edge.json");
         exit_code = run();
     } catch (const std::exception& error) {
         spdlog::error("{}", error.what());

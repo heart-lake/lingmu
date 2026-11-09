@@ -1,48 +1,18 @@
 #include "config.h"
+#include "config_json.h"
 
 #include <fstream>
-#include <limits>
-#include <nlohmann/json.hpp>
+#include <memory>
 #include <spdlog/spdlog.h>
 #include <stdexcept>
 
 namespace lingmu::video {
 namespace {
 
-using Json = nlohmann::json;
+namespace config_json = lingmu::config_json;
+using Json = config_json::Json;
 
-const Json& required_field(const Json& document, const char* name) {
-    const auto field = document.find(name);
-    if (field == document.end())
-        throw std::invalid_argument(std::string(name) + ": missing required field");
-    return *field;
-}
-
-std::string read_string(const Json& document, const char* name) {
-    const auto& field = required_field(document, name);
-    if (!field.is_string())
-        throw std::invalid_argument(std::string(name) + ": must be a string");
-    return field.get<std::string>();
-}
-
-std::uint64_t read_unsigned(const Json& document, const char* name) {
-    const auto& field = required_field(document, name);
-    // 不允许把浮点数截断，或把负数转换为很大的无符号整数。
-    if (!field.is_number_integer())
-        throw std::invalid_argument(std::string(name) + ": must be a non-negative integer");
-    if (field.is_number_unsigned()) return field.get<std::uint64_t>();
-    const auto value = field.get<std::int64_t>();
-    if (value < 0)
-        throw std::invalid_argument(std::string(name) + ": must be a non-negative integer");
-    return static_cast<std::uint64_t>(value);
-}
-
-std::uint32_t read_u32(const Json& document, const char* name) {
-    const auto value = read_unsigned(document, name);
-    if (value > std::numeric_limits<std::uint32_t>::max())
-        throw std::invalid_argument(std::string(name) + ": integer exceeds the 32-bit range");
-    return static_cast<std::uint32_t>(value);
-}
+std::unique_ptr<const Config> the_config;
 
 }  // namespace
 
@@ -52,28 +22,48 @@ Config Config::load(const std::filesystem::path& path) {
         throw std::runtime_error(path.string() + ": cannot open configuration file; run video from the project root");
     try {
         // parse 会检查整个文件，拒绝合法 JSON 后面的额外内容。
-        const auto document = Json::parse(input);
+        const auto root = Json::parse(input);
         if (input.bad()) throw std::runtime_error("failed while reading configuration file");
-        if (!document.is_object()) throw std::invalid_argument("root: must be a JSON object");
+        if (!root.is_object()) throw std::invalid_argument("root: must be a JSON object");
+        const auto& document =
+            config_json::required_object(root, "video");
         Config config;
-        config.device = read_string(document, "device");
-        config.output = read_string(document, "output");
-        config.signaling_server_url = read_string(document, "signaling_server_url");
-        config.width = read_u32(document, "width");
-        config.height = read_u32(document, "height");
-        config.fps = read_u32(document, "fps");
-        config.bitrate = read_u32(document, "bitrate");
-        config.gop = read_u32(document, "gop");
-        config.buffers = read_u32(document, "buffers");
-        config.frames = read_unsigned(document, "frames");
-        config.rotation = read_u32(document, "rotation");
-        config.shared_memory_name = read_string(document, "shared_memory_name");
-        config.shared_memory_slots = read_u32(document, "shared_memory_slots");
+        config.device = config_json::read_string(document, "device");
+        config.output = config_json::read_string(document, "output");
+        config.signaling_server_url =
+            config_json::read_string(document, "signaling_server_url");
+        config.width = config_json::read_u32(document, "width");
+        config.height = config_json::read_u32(document, "height");
+        config.fps = config_json::read_u32(document, "fps");
+        config.bitrate = config_json::read_u32(document, "bitrate");
+        config.gop = config_json::read_u32(document, "gop");
+        config.buffers = config_json::read_u32(document, "buffers");
+        config.frames = config_json::read_u64(document, "frames");
+        config.rotation = config_json::read_u32(document, "rotation");
+        config.shared_memory_name =
+            config_json::read_string(document, "shared_memory_name");
+        config.shared_memory_slots =
+            config_json::read_u32(document, "shared_memory_slots");
         config.validate();
         return config;
     } catch (const std::exception& error) {
         throw std::runtime_error(path.string() + ": " + error.what());
     }
+}
+
+void Config::init(const std::filesystem::path& path) {
+    if (the_config)
+        throw std::logic_error("video config has already been initialized");
+
+    std::unique_ptr<const Config> loaded =
+        std::make_unique<Config>(Config::load(path));
+    the_config = std::move(loaded);
+}
+
+const Config& Config::instance() {
+    if (!the_config)
+        throw std::logic_error("video config is not initialized");
+    return *the_config;
 }
 
 void Config::validate_path(const std::string& value, const char* field) {

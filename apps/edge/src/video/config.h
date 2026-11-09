@@ -12,6 +12,10 @@ class Config {
 public:
     // 加载并校验配置，不打开摄像头或视频输出文件。
     static Config load(const std::filesystem::path& path);
+    // main() 在启动业务线程前调用一次；重复初始化视为程序错误。
+    static void init(const std::filesystem::path& path);
+    // 返回进程内只读配置；初始化前访问是程序错误。
+    static const Config& instance();
     // 非法配置抛出带字段名的异常。
     void validate() const;
     void log_info() const;

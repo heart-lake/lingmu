@@ -38,8 +38,8 @@ int run() {
     spdlog::info("Video starting");
     install_stop_handlers();
 
-    const auto config = lingmu::video::Config::load("config/video.json");
-    spdlog::info("Configuration loaded from config/video.json");
+    const auto& config = lingmu::video::Config::instance();
+    spdlog::info("Configuration loaded from config/edge.json");
     config.log_info();
 
     lingmu::video::SignalingClient signaling_client;
@@ -144,6 +144,7 @@ int main() {
     int exit_code = 0;
     try {
         lingmu::init_logging("video");
+        lingmu::video::Config::init("config/edge.json");
         exit_code = run();
     } catch (const std::exception& error) {
         spdlog::error("{}", error.what());
