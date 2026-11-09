@@ -7,7 +7,7 @@
 #include <im2d_type.h>
 #include <vector>
 
-namespace lingmu {
+namespace lingmu::common {
 
 // 公共 RGA 图像处理组件；每个实例持有并复用自己的图像缓冲区。
 class RGAUnit {
@@ -52,4 +52,4 @@ private:
     LetterboxTransform letterbox_;
 };
 
-}  // namespace lingmu
+}  // namespace lingmu::common

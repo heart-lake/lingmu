@@ -8,8 +8,8 @@
 namespace lingmu::detector {
 
 DDSDetectionPublisher::DDSDetectionPublisher()
-    : participant_(kDdsDomainId),
-      topic_(participant_, kDetectionTopicName),
+    : participant_(common::kDdsDomainId),
+      topic_(participant_, common::kDetectionTopicName),
       publisher_(participant_),
       writer_(publisher_, topic_,
               publisher_.default_datawriter_qos()
@@ -34,7 +34,7 @@ void DDSDetectionPublisher::publish(const DetectionCandidates& detections, std::
 void DDSDetectionPublisher::log_info() const {
     spdlog::info("DDS detection publisher: domain={}, topic={}, "
                  "reliability=best_effort, history=keep_last_1, durability=volatile",
-                 kDdsDomainId, kDetectionTopicName);
+                 common::kDdsDomainId, common::kDetectionTopicName);
 }
 
 }  // namespace lingmu::detector

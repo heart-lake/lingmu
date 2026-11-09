@@ -4,7 +4,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
-namespace lingmu::config_json {
+namespace lingmu::common {
 
 const Json& required_field(const Json& document, const char* name) {
     const auto field = document.find(name);
@@ -55,4 +55,4 @@ std::uint32_t read_u32(const Json& document, const char* name) {
     return static_cast<std::uint32_t>(value);
 }
 
-}  // namespace lingmu::config_json
+}  // namespace lingmu::common

@@ -14,7 +14,7 @@
 #include <system_error>
 #include <unistd.h>
 
-namespace lingmu {
+namespace lingmu::common {
 
 // 共享区域只保存固定字段；不存放含进程内指针的 FrameDescriptor/string/vector。
 struct SharedFrameBuffer::Header {
@@ -233,4 +233,4 @@ bool SharedFrameBuffer::try_read(const FrameDescriptor& descriptor,
     return false;
 }
 
-}  // namespace lingmu
+}  // namespace lingmu::common

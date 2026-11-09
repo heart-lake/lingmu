@@ -60,10 +60,10 @@ int run() {
     }
 
     // 收到通知后创建方已完成初始化；同一次接收过程中复用这份映射。
-    auto shared_frames = lingmu::SharedFrameBuffer::open(frame_desc->shared_memory_name());
+    auto shared_frames = lingmu::common::SharedFrameBuffer::open(frame_desc->shared_memory_name());
     spdlog::info("Shared memory opened: {}", frame_desc->shared_memory_name());
     // video 已旋转过图像；此处不再旋转。image 先创建，确保 RGA 先销毁。
-    lingmu::RGAUnit rga(frame_desc->image_width(), frame_desc->image_height(), 0);
+    lingmu::common::RGAUnit rga(frame_desc->image_width(), frame_desc->image_height(), 0);
     rga.prepare_rgb(image.data(), image.width(), image.height());
     rga.log_info();
     std::vector<std::uint8_t> pixels;
@@ -96,7 +96,7 @@ int run() {
 int main() {
     int exit_code = 0;
     try {
-        lingmu::init_logging("detector");
+        lingmu::common::init_logging("detector");
         lingmu::detector::Config::init("config/edge.json");
         exit_code = run();
     } catch (const std::exception& error) {

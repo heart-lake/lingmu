@@ -74,7 +74,7 @@ float YoloV8Postprocess::decode_distance(const OutputTensor& boxes, std::size_t 
 DetectionCandidates YoloV8Postprocess::decode(const InferenceResult& prediction,
                                               int model_width, int model_height,
                                               int image_width, int image_height,
-                                              const LetterboxTransform& letterbox) const {
+                                              const common::LetterboxTransform& letterbox) const {
     if (prediction.outputs.size() != kGridCount * kOutputsPerGrid ||
         model_width <= 0 || model_height <= 0 || image_width <= 0 || image_height <= 0 ||
         !std::isfinite(letterbox.scale) || letterbox.scale <= 0.0F)

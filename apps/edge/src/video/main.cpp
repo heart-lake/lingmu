@@ -5,7 +5,7 @@
 #include "shared_frame_buffer.h"
 #include "config.h"
 #include "peer_connection.h"
-#include "signaling_client.h"
+#include "video_signaling_client.h"
 #include "v4l2_capture.h"
 
 #include <atomic>
@@ -38,28 +38,11 @@ void install_stop_handlers() {
 
 // 当前只支持一次浏览器连接；在启动采集前完成协商，避免采集循环同时承担
 // 连接建立和帧处理两种职责。
-bool establish_browser_connection(lingmu::video::SignalingClient& signaling_client,
+bool establish_browser_connection(lingmu::common::SignalingClient& signaling_client,
                                   lingmu::video::PeerConnection& peer_connection) {
-    bool preview_requested = false;
-    bool offer_sent = false;
-
     while (!stop_requested.load()) {
         try {
-            if (!preview_requested && signaling_client.take_preview_request()) {
-                preview_requested = true;
-                peer_connection.apply_offer();
-            }
-
-            if (!offer_sent) {
-                if (const auto offer = peer_connection.take_offer()) {
-                    signaling_client.send_offer(*offer);
-                    offer_sent = true;
-                    spdlog::info("Video offer sent to browser with complete ICE candidates");
-                }
-            }
-
-            if (const auto answer = signaling_client.take_answer())
-                peer_connection.apply_answer(*answer);
+            signaling_client.process();
         } catch (const std::exception& error) {
             spdlog::error("Video negotiation failed: {}", error.what());
             return false;
@@ -81,11 +64,11 @@ int run() {
     spdlog::info("Configuration loaded from config/edge.json");
     config.log_info();
 
-    lingmu::video::SignalingClient signaling_client;
     lingmu::video::PeerConnection peer_connection;
+    lingmu::video::VideoSignalingClient signaling_client{peer_connection};
     signaling_client.connect(config.signaling_server_url);
 
-    auto shared_frames = lingmu::SharedFrameBuffer::create(config.shared_memory_name,
+    auto shared_frames = lingmu::common::SharedFrameBuffer::create(config.shared_memory_name,
         config.shared_memory_slots, config.width, config.height);
     lingmu::video::DDSFramePublisher frame_publisher;
     frame_publisher.log_info();
@@ -97,7 +80,7 @@ int run() {
     const auto settings = camera.configure(config);
     settings.log_info();
 
-    lingmu::RGAUnit rga(config.width, config.height, config.rotation);
+    lingmu::common::RGAUnit rga(config.width, config.height, config.rotation);
     rga.log_info();
 
     std::int64_t capture_timestamp_us = 0;
@@ -172,7 +155,7 @@ int run() {
 int main() {
     int exit_code = 0;
     try {
-        lingmu::init_logging("video");
+        lingmu::common::init_logging("video");
         lingmu::video::Config::init("config/edge.json");
         exit_code = run();
     } catch (const std::exception& error) {

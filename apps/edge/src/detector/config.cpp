@@ -9,8 +9,7 @@
 namespace lingmu::detector {
 namespace {
 
-namespace config_json = lingmu::config_json;
-using Json = config_json::Json;
+using Json = common::Json;
 
 std::unique_ptr<const Config> the_config;
 
@@ -25,15 +24,15 @@ Config Config::load(const std::filesystem::path& path) {
         if (input.bad()) throw std::runtime_error("failed while reading configuration file");
         if (!root.is_object()) throw std::invalid_argument("root: must be a JSON object");
         const auto& section =
-            config_json::required_object(root, "detector");
+            common::required_object(root, "detector");
         Config config;
         // 公共读取函数要求字段存在且类型匹配，不提供隐式默认值。
-        config.model = config_json::read_string(section, "model");
-        config.target = config_json::read_string(section, "target");
+        config.model = common::read_string(section, "model");
+        config.target = common::read_string(section, "target");
         config.confidence_threshold =
-            config_json::read_number<float>(section, "confidence_threshold");
+            common::read_number<float>(section, "confidence_threshold");
         config.nms_threshold =
-            config_json::read_number<float>(section, "nms_threshold");
+            common::read_number<float>(section, "nms_threshold");
         config.validate();
         return config;
     } catch (const std::exception& error) {

@@ -92,13 +92,13 @@ void check_process_round_trip_and_lifetime() {
     Pipe notification;
     pid_t process = -1;
     {
-        auto writer = lingmu::SharedFrameBuffer::create(name, 1, kWidth, kHeight);
+        auto writer = lingmu::common::SharedFrameBuffer::create(name, 1, kWidth, kHeight);
         process = start_child([&] {
             ready.close_read();
             notification.close_write();
             std::vector<std::uint8_t> pixels;
             {
-                auto reader = lingmu::SharedFrameBuffer::open(name);
+                auto reader = lingmu::common::SharedFrameBuffer::open(name);
                 ready.send(1);
                 const auto frame_id = notification.receive();
                 expect(reader.try_read(description(name, frame_id), pixels),
@@ -127,14 +127,14 @@ void check_process_round_trip_and_lifetime() {
 
 void check_ring_and_stale_descriptors() {
     const auto name = object_name("ring");
-    auto writer = lingmu::SharedFrameBuffer::create(name, 2, kWidth, kHeight);
+    auto writer = lingmu::common::SharedFrameBuffer::create(name, 2, kWidth, kHeight);
     {
-        auto reader = lingmu::SharedFrameBuffer::open(name);
+        auto reader = lingmu::common::SharedFrameBuffer::open(name);
     }
     // 关闭打开方不能删除创建方仍在使用的对象。
-    auto reader = lingmu::SharedFrameBuffer::open(name);
+    auto reader = lingmu::common::SharedFrameBuffer::open(name);
     try {
-        auto duplicate = lingmu::SharedFrameBuffer::create(name, 2, kWidth, kHeight);
+        auto duplicate = lingmu::common::SharedFrameBuffer::create(name, 2, kWidth, kHeight);
         throw std::runtime_error("duplicate creator unexpectedly succeeded");
     } catch (const std::system_error& error) {
         expect(error.code().value() == EEXIST, "duplicate creation failed unexpectedly");
@@ -171,13 +171,13 @@ void check_ring_and_stale_descriptors() {
 
 void check_concurrent_copies() {
     const auto name = object_name("concurrent");
-    auto writer = lingmu::SharedFrameBuffer::create(name, 1, kWidth, kHeight);
+    auto writer = lingmu::common::SharedFrameBuffer::create(name, 1, kWidth, kHeight);
     Pipe notification;
     Pipe response;
     const auto process = start_child([&] {
         notification.close_write();
         response.close_read();
-        auto reader = lingmu::SharedFrameBuffer::open(name);
+        auto reader = lingmu::common::SharedFrameBuffer::open(name);
         response.send(1);
         std::vector<std::uint8_t> pixels;
         std::vector<std::uint8_t> expected;

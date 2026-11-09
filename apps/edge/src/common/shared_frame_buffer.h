@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 
-namespace lingmu {
+namespace lingmu::common {
 
 // 一个创建方、一个读取方；各实例由所属进程的单个线程调用。
 // 固定保存紧密排列的 YUYV 图像，槽位访问使用跨进程互斥锁。
@@ -57,4 +57,4 @@ private:
     std::uint64_t last_read_id_ = 0;
 };
 
-}  // namespace lingmu
+}  // namespace lingmu::common

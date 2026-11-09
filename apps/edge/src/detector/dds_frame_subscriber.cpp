@@ -13,8 +13,8 @@ constexpr int kStopCheckIntervalMs = 100;
 }  // namespace
 
 DDSFrameSubscriber::DDSFrameSubscriber()
-    : participant_(kDdsDomainId),
-      topic_(participant_, kFrameTopicName),
+    : participant_(common::kDdsDomainId),
+      topic_(participant_, common::kFrameTopicName),
       subscriber_(participant_),
       reader_(subscriber_, topic_,
               subscriber_.default_datareader_qos()
@@ -50,7 +50,7 @@ std::optional<FrameDescriptor> DDSFrameSubscriber::next_frame(
 void DDSFrameSubscriber::log_info() const {
     spdlog::info("DDS frame subscriber: domain={}, topic={}, "
                  "reliability=best_effort, history=keep_last_1, durability=volatile",
-                 kDdsDomainId, kFrameTopicName);
+                 common::kDdsDomainId, common::kFrameTopicName);
 }
 
 void DDSFrameSubscriber::log_frame(const FrameDescriptor& frame_desc,

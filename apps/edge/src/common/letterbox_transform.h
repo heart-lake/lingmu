@@ -1,6 +1,6 @@
 #pragma once
 
-namespace lingmu {
+namespace lingmu::common {
 
 // 从模型输入坐标还原到原画面时，先减去补边，再除以缩放比例。
 struct LetterboxTransform {
@@ -9,4 +9,4 @@ struct LetterboxTransform {
     int top = 0;
 };
 
-}  // namespace lingmu
+}  // namespace lingmu::common

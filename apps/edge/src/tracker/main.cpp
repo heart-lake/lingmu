@@ -2,6 +2,8 @@
 #include "logging.h"
 #include "config.h"
 #include "controller.h"
+#include "peer_connection.h"
+#include "tracker_signaling_client.h"
 
 #include <atomic>
 #include <cerrno>
@@ -55,6 +57,15 @@ int run() {
     spdlog::info("Configuration loaded from config/edge.json");
     config.log_info();
 
+    lingmu::tracker::PeerConnection peer_connection;
+    lingmu::tracker::TrackerSignalingClient signaling_client{peer_connection};
+    try {
+        signaling_client.connect(config.signaling_server_url);
+    } catch (const std::exception& error) {
+        spdlog::warn("Tracker signaling connection failed: {}; local tracking continues",
+                     error.what());
+    }
+
     lingmu::tracker::DDSDetectionSubscriber detection_subscriber;
     detection_subscriber.log_info();
     auto next_update = monotonic_time();
@@ -84,12 +95,15 @@ int run() {
 
     while (!stop_requested.load()) {
         // 从上一次预定时刻递增周期，计算耗时不会逐轮累加到周期中。
-        next_update.tv_sec += period.tv_sec;
-        next_update.tv_nsec += period.tv_nsec;
-        if (next_update.tv_nsec >= kNanosecondsPerSecond) {
-            ++next_update.tv_sec;
-            next_update.tv_nsec -= kNanosecondsPerSecond;
-        }
+        next_update = [](timespec time, const timespec& offset) {
+            time.tv_sec += offset.tv_sec;
+            time.tv_nsec += offset.tv_nsec;
+            if (time.tv_nsec >= kNanosecondsPerSecond) {
+                ++time.tv_sec;
+                time.tv_nsec -= kNanosecondsPerSecond;
+            }
+            return time;
+        }(next_update, period);
         const int result = ::clock_nanosleep(
             CLOCK_MONOTONIC, TIMER_ABSTIME, &next_update, nullptr);
         // 此接口直接返回错误码；停止信号打断休眠属于正常退出。
@@ -98,6 +112,14 @@ int run() {
         if (result != 0)
             throw std::system_error(result, std::generic_category(),
                                     "clock_nanosleep");
+
+        // 协商按控制周期推进，不等待浏览器，也不因协商失败中断本地跟踪。
+        try {
+            signaling_client.process();
+        } catch (const std::exception& error) {
+            spdlog::warn("Tracker negotiation failed: {}; local tracking continues",
+                         error.what());
+        }
 
         const auto gimbal_status = gimbal.status();
         const bool needs_input_reset = gimbal_status.input_generation != input_generation;
@@ -163,7 +185,7 @@ int main() {
     int exit_code = 0;
     try {
         // 先初始化日志，再创建业务静态单例，退出时业务单例先析构。
-        lingmu::init_logging("tracker");
+        lingmu::common::init_logging("tracker");
         lingmu::tracker::Config::init("config/edge.json");
         exit_code = run();
     } catch (const std::exception& error) {

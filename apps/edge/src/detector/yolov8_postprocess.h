@@ -33,7 +33,7 @@ public:
     DetectionCandidates decode(const InferenceResult& prediction,
                                int model_width, int model_height,
                                int image_width, int image_height,
-                               const LetterboxTransform& letterbox) const;
+                               const common::LetterboxTransform& letterbox) const;
     // 对 decode 返回的候选框按评分原地去重。
     void suppress(DetectionCandidates& candidates) const;
 

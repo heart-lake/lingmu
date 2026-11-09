@@ -432,7 +432,7 @@ void singleton_lifecycle() {
 
 void static_exit() {
     // 使用项目真实的异步日志，随后创建依赖日志的静态对象。
-    lingmu::init_logging("gimbal_static_exit_test");
+    lingmu::common::init_logging("gimbal_static_exit_test");
     static Serial serial;
     struct ExitCheck {
         Serial& serial;

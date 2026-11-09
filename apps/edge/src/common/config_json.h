@@ -8,7 +8,7 @@
 #include <string>
 #include <type_traits>
 
-namespace lingmu::config_json {
+namespace lingmu::common {
 
 using Json = nlohmann::json;
 
@@ -43,4 +43,4 @@ T read_number(const Json& document, const char* name) {
     return value;
 }
 
-}  // namespace lingmu::config_json
+}  // namespace lingmu::common

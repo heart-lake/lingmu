@@ -10,7 +10,7 @@
 #include <spdlog/spdlog.h>
 #include <utility>
 
-namespace lingmu {
+namespace lingmu::common {
 namespace {
 
 constexpr std::size_t kLogQueueSize = 8192;  // 沿用 spdlog 默认容量，单位为条。
@@ -52,4 +52,4 @@ void init_logging(const std::string& process_name) {
     spdlog::flush_every(std::chrono::seconds(kFlushIntervalSeconds));
 }
 
-}  // namespace lingmu
+}  // namespace lingmu::common

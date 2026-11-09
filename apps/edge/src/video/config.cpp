@@ -9,8 +9,7 @@
 namespace lingmu::video {
 namespace {
 
-namespace config_json = lingmu::config_json;
-using Json = config_json::Json;
+using Json = common::Json;
 
 std::unique_ptr<const Config> the_config;
 
@@ -26,24 +25,24 @@ Config Config::load(const std::filesystem::path& path) {
         if (input.bad()) throw std::runtime_error("failed while reading configuration file");
         if (!root.is_object()) throw std::invalid_argument("root: must be a JSON object");
         const auto& document =
-            config_json::required_object(root, "video");
+            common::required_object(root, "video");
         Config config;
-        config.device = config_json::read_string(document, "device");
-        config.output = config_json::read_string(document, "output");
+        config.device = common::read_string(document, "device");
+        config.output = common::read_string(document, "output");
         config.signaling_server_url =
-            config_json::read_string(document, "signaling_server_url");
-        config.width = config_json::read_u32(document, "width");
-        config.height = config_json::read_u32(document, "height");
-        config.fps = config_json::read_u32(document, "fps");
-        config.bitrate = config_json::read_u32(document, "bitrate");
-        config.gop = config_json::read_u32(document, "gop");
-        config.buffers = config_json::read_u32(document, "buffers");
-        config.frames = config_json::read_u64(document, "frames");
-        config.rotation = config_json::read_u32(document, "rotation");
+            common::read_string(document, "signaling_server_url");
+        config.width = common::read_u32(document, "width");
+        config.height = common::read_u32(document, "height");
+        config.fps = common::read_u32(document, "fps");
+        config.bitrate = common::read_u32(document, "bitrate");
+        config.gop = common::read_u32(document, "gop");
+        config.buffers = common::read_u32(document, "buffers");
+        config.frames = common::read_u64(document, "frames");
+        config.rotation = common::read_u32(document, "rotation");
         config.shared_memory_name =
-            config_json::read_string(document, "shared_memory_name");
+            common::read_string(document, "shared_memory_name");
         config.shared_memory_slots =
-            config_json::read_u32(document, "shared_memory_slots");
+            common::read_u32(document, "shared_memory_slots");
         config.validate();
         return config;
     } catch (const std::exception& error) {

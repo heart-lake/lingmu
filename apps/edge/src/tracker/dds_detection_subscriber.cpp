@@ -7,8 +7,8 @@
 namespace lingmu::tracker {
 
 DDSDetectionSubscriber::DDSDetectionSubscriber()
-    : participant_(kDdsDomainId),
-      topic_(participant_, kDetectionTopicName),
+    : participant_(common::kDdsDomainId),
+      topic_(participant_, common::kDetectionTopicName),
       subscriber_(participant_),
       reader_(subscriber_, topic_,
               subscriber_.default_datareader_qos()
@@ -32,7 +32,7 @@ void DDSDetectionSubscriber::log_info() const {
     spdlog::info("DDS detection subscriber: domain={}, topic={}, "
                  "reliability=best_effort, history=keep_last_1, "
                  "durability=volatile",
-                 kDdsDomainId, kDetectionTopicName);
+                 common::kDdsDomainId, common::kDetectionTopicName);
 }
 
 }  // namespace lingmu::tracker

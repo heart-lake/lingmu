@@ -21,6 +21,7 @@
     "nms_threshold": 0.45
   },
   "tracker": {
+    "signaling_server_url": "ws://127.0.0.1:8080/signaling",
     "control_period_ms": 20,
     "detection_timeout_ms": 200,
     "manual_timeout_ms": 100,
@@ -31,14 +32,14 @@
       "reconnect_interval_ms": 500
     },
     "pan": {
-      "kp": 0.1,
+      "kp": 0.4,
       "deadzone_pixels": 5,
-      "max_speed_deg_s": 10
+      "max_speed_deg_s": 60
     },
     "tilt": {
       "kp": -0.2,
       "deadzone_pixels": 5,
-      "max_speed_deg_s": 8
+      "max_speed_deg_s": 20
     }
   }
 }

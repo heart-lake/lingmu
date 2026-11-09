@@ -8,7 +8,7 @@
 #include <stdexcept>
 #include <string>
 
-namespace lingmu {
+namespace lingmu::common {
 namespace {
 
 // 与 RKNN Model Zoo 的 YOLOv8 示例 bg_color 一致；RGB 三分量均为 114。
@@ -146,4 +146,4 @@ void RGAUnit::log_info() const {
     }
 }
 
-}  // namespace lingmu
+}  // namespace lingmu::common

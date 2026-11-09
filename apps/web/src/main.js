@@ -8,12 +8,24 @@ const connectionState = document.getElementById("connection-state");
 const video = document.getElementById("video");
 const videoState = document.getElementById("video-state");
 const videoStats = document.getElementById("video-stats");
+const controlState = document.getElementById("control-state");
+
+function connection(role, button, state, remoteOffer, localAnswer) {
+  return {
+    role, button, state, offer: remoteOffer, answer: localAnswer,
+    requestSent: false, offerReceived: false, stopped: false, pc: null,
+    cancelIceGathering: null, channel: null
+  };
+}
+
+const connections = {
+  video: connection("video", startPreview, connectionState, offer, answer),
+  tracker: connection("tracker", document.getElementById("connect-tracker"),
+    document.getElementById("tracker-connection-state"),
+    document.getElementById("tracker-offer"), document.getElementById("tracker-answer"))
+};
 
 let registered = false;
-let requestSent = false;
-let offerReceived = false;
-let peerConnection = null;
-let cancelIceGathering = null;
 let pageClosing = false;
 let videoTrack = null;
 let videoFrameCallback = null;
@@ -60,7 +72,7 @@ function startVideoStatistics(pc, track) {
 
     function onFrame(now, metadata) {
       videoFrameCallback = null;
-      if (peerConnection !== pc || videoTrack !== track)
+      if (connections.video.pc !== pc || videoTrack !== track)
         return;
 
       if (firstPresentedFrame === null)
@@ -78,7 +90,7 @@ function startVideoStatistics(pc, track) {
     videoFrameCallback = video.requestVideoFrameCallback(onFrame);
   } else if (typeof video.getVideoPlaybackQuality === "function") {
     videoStatsTimer = setInterval(() => {
-      if (peerConnection !== pc || videoTrack !== track)
+      if (connections.video.pc !== pc || videoTrack !== track)
         return;
 
       const frames = video.getVideoPlaybackQuality().totalVideoFrames;
@@ -90,7 +102,7 @@ function startVideoStatistics(pc, track) {
 
 function playVideo(pc, track) {
   video.play().catch((error) => {
-    if (peerConnection !== pc || videoTrack !== track || pageClosing)
+    if (connections.video.pc !== pc || videoTrack !== track || pageClosing)
       return;
 
     videoState.textContent = "播放未开始，请点击视频中的播放按钮";
@@ -99,7 +111,7 @@ function playVideo(pc, track) {
 }
 
 function receiveVideoTrack(pc, event) {
-  if (peerConnection !== pc || pageClosing || event.track.kind !== "video")
+  if (connections.video.pc !== pc || pageClosing || event.track.kind !== "video")
     return;
 
   clearVideo();
@@ -137,30 +149,54 @@ function receiveVideoTrack(pc, event) {
   playVideo(pc, track);
 }
 
-function closePeerConnection() {
-  if (cancelIceGathering)
-    cancelIceGathering();
+function closePeerConnection(connection, state = "closed") {
+  connection.stopped = true;
+  if (connection.cancelIceGathering)
+    connection.cancelIceGathering();
 
-  const pc = peerConnection;
-  peerConnection = null;
-  clearVideo();
+  const pc = connection.pc;
+  connection.pc = null;
+  if (connection.channel) {
+    connection.channel.onopen = null;
+    connection.channel.onclose = null;
+    connection.channel.onerror = null;
+    connection.channel.close();
+    connection.channel = null;
+  }
+
+  if (connection.role === "video")
+    clearVideo();
+  else
+    controlState.textContent = "未建立";
+
+  if (connection.requestSent)
+    connection.state.textContent = state;
+
   if (pc) {
     pc.onconnectionstatechange = null;
     pc.ontrack = null;
+    pc.ondatachannel = null;
     pc.close();
-    connectionState.textContent = "closed";
-    videoState.textContent = "视频连接已关闭";
+    if (connection.role === "video")
+      videoState.textContent = "视频连接已" + (state === "failed" ? "失败" : "关闭");
   }
 }
 
-function requireActiveConnection(pc) {
-  if (pageClosing || !registered || peerConnection !== pc ||
+function closeConnections() {
+  for (const connection of Object.values(connections)) {
+    connection.button.disabled = true;
+    closePeerConnection(connection);
+  }
+}
+
+function requireActiveConnection(connection, pc) {
+  if (pageClosing || !registered || connection.pc !== pc ||
       pc.connectionState === "closed" || pc.connectionState === "failed" ||
       socket.readyState !== WebSocket.OPEN)
     throw new Error("协商已终止，不能继续发送 answer");
 }
 
-function waitForIceGathering(pc) {
+function waitForIceGathering(connection, pc) {
   return new Promise((resolve, reject) => {
     let settled = false;
     let timer;
@@ -173,8 +209,8 @@ function waitForIceGathering(pc) {
       clearTimeout(timer);
       pc.removeEventListener("icegatheringstatechange", check);
       pc.removeEventListener("connectionstatechange", check);
-      if (cancelIceGathering === cancel)
-        cancelIceGathering = null;
+      if (connection.cancelIceGathering === cancel)
+        connection.cancelIceGathering = null;
 
       if (error)
         reject(error);
@@ -183,14 +219,14 @@ function waitForIceGathering(pc) {
     }
 
     function check() {
-      if (peerConnection !== pc || pc.connectionState === "closed" || pc.connectionState === "failed")
+      if (connection.pc !== pc || pc.connectionState === "closed" || pc.connectionState === "failed")
         finish(new Error("连接已关闭或失败，ICE 候选收集终止"));
       else if (pc.iceGatheringState === "complete")
         finish();
     }
 
     const cancel = () => finish(new Error("连接已关闭，ICE 候选收集终止"));
-    cancelIceGathering = cancel;
+    connection.cancelIceGathering = cancel;
     pc.addEventListener("icegatheringstatechange", check);
     pc.addEventListener("connectionstatechange", check);
     timer = setTimeout(() => finish(new Error("ICE 候选收集超时，请按人工恢复流程重新连接")), 10000);
@@ -198,44 +234,72 @@ function waitForIceGathering(pc) {
   });
 }
 
-async function answerOffer(payload) {
-  const pc = new RTCPeerConnection({ iceServers: [] });
-  peerConnection = pc;
-  connectionState.textContent = pc.connectionState;
+function receiveControlChannel(connection, pc, event) {
+  const channel = event.channel;
+  if (connection.pc !== pc || pageClosing || channel.label !== "control" || connection.channel) {
+    channel.close();
+    return;
+  }
 
-  pc.onconnectionstatechange = () => {
-    if (peerConnection !== pc)
-      return;
-
-    connectionState.textContent = pc.connectionState;
-    show("WebRTC 连接状态：" + pc.connectionState);
-
-    if (pc.connectionState === "failed" || pc.connectionState === "closed") {
-      clearVideo();
-      videoState.textContent = "视频连接已" + (pc.connectionState === "failed" ? "失败" : "关闭");
+  connection.channel = channel;
+  const update = () => {
+    if (connection.pc === pc && connection.channel === channel)
+      controlState.textContent = channel.readyState;
+  };
+  channel.onopen = update;
+  channel.onclose = update;
+  channel.onerror = () => {
+    if (connection.pc === pc && connection.channel === channel) {
+      controlState.textContent = "error";
+      show("tracker control 通道发生错误");
     }
   };
-  pc.ontrack = (event) => receiveVideoTrack(pc, event);
+  update();
+}
+
+async function answerOffer(connection, payload) {
+  const pc = new RTCPeerConnection({ iceServers: [] });
+  connection.pc = pc;
+  connection.state.textContent = pc.connectionState;
+
+  pc.onconnectionstatechange = () => {
+    if (connection.pc !== pc)
+      return;
+
+    connection.state.textContent = pc.connectionState;
+    show(connection.role + " WebRTC 连接状态：" + pc.connectionState);
+
+    if (pc.connectionState === "failed" || pc.connectionState === "closed")
+      closePeerConnection(connection, pc.connectionState);
+  };
+  if (connection.role === "video")
+    pc.ontrack = (event) => receiveVideoTrack(pc, event);
+  else
+    pc.ondatachannel = (event) => receiveControlChannel(connection, pc, event);
 
   await pc.setRemoteDescription(payload);
-  requireActiveConnection(pc);
+  requireActiveConnection(connection, pc);
   const localAnswer = await pc.createAnswer();
-  requireActiveConnection(pc);
+  requireActiveConnection(connection, pc);
   await pc.setLocalDescription(localAnswer);
-  requireActiveConnection(pc);
-  await waitForIceGathering(pc);
-  requireActiveConnection(pc);
+  requireActiveConnection(connection, pc);
+  await waitForIceGathering(connection, pc);
+  requireActiveConnection(connection, pc);
 
   const description = pc.localDescription;
   if (!description || description.type !== "answer" || !description.sdp.trim())
     throw new Error("未生成有效的本地 answer");
 
-  sendSignal(socket, "video", { type: "answer", sdp: description.sdp });
-  answer.textContent = description.sdp;
-  show("已发送包含完整 ICE 候选的 answer，等待 WebRTC 连接建立");
+  sendSignal(socket, connection.role, { type: "answer", sdp: description.sdp });
+  connection.answer.textContent = description.sdp;
+  show("已向 " + connection.role + " 发送包含完整 ICE 候选的 answer，等待 WebRTC 连接建立");
 }
 
 async function receiveMessage(text) {
+  if (pageClosing || socket.readyState !== WebSocket.OPEN)
+    return;
+
+  let connection = null;
   try {
     const message = JSON.parse(text);
     if (!message || typeof message !== "object" || Array.isArray(message))
@@ -243,35 +307,47 @@ async function receiveMessage(text) {
 
     if (message.type === "registered" && message.role === "browser") {
       registered = true;
-      startPreview.disabled = requestSent;
-      show("browser 登记成功，可以请求预览");
+      for (const peer of Object.values(connections))
+        peer.button.disabled = peer.requestSent || peer.stopped;
+      show("browser 登记成功，可以请求视频或连接 tracker");
     } else if (message.type === "error") {
-      startPreview.disabled = true;
-      closePeerConnection();
+      // 服务端错误不带 dest，无法可靠归属；已建立的连接继续运行。
+      for (const peer of Object.values(connections)) {
+        if (peer.requestSent && peer.pc?.connectionState !== "connected") {
+          peer.button.disabled = true;
+          closePeerConnection(peer, "failed");
+        }
+      }
       show("服务端错误：" + (typeof message.message === "string" ? message.message : "未知错误"));
     } else if (message.type === "signal") {
-      if (!registered || !requestSent || message.src !== "video" || message.dest !== "browser")
-        throw new Error("信令与当前预览请求不匹配");
+      if (message.src !== "video" && message.src !== "tracker")
+        throw new Error("不支持的信令来源");
+
+      connection = connections[message.src];
+      if (!registered || !connection.requestSent || connection.stopped || message.dest !== "browser")
+        throw new Error("信令与当前 " + connection.role + " 请求不匹配");
 
       const payload = message.payload;
       if (!payload || typeof payload !== "object" || Array.isArray(payload) ||
           payload.type !== "offer" || typeof payload.sdp !== "string" || !payload.sdp.trim())
         throw new Error("预期收到包含 SDP 文本的 offer");
 
-      if (offerReceived) {
-        show("忽略重复的 video offer");
+      if (connection.offerReceived) {
+        show("忽略重复的 " + connection.role + " offer");
         return;
       }
 
-      offerReceived = true;
-      offer.textContent = payload.sdp;
-      show("已收到 video 的 offer，正在生成 answer");
-      await answerOffer(payload);
+      connection.offerReceived = true;
+      connection.offer.textContent = payload.sdp;
+      show("已收到 " + connection.role + " 的 offer，正在生成 answer");
+      await answerOffer(connection, payload);
     } else
       throw new Error("不支持的消息类型或登记身份");
   } catch (error) {
-    startPreview.disabled = true;
-    closePeerConnection();
+    if (connection) {
+      connection.button.disabled = true;
+      closePeerConnection(connection, "failed");
+    }
     if (!pageClosing && socket.readyState === WebSocket.OPEN)
       show("消息处理失败：" + error.message);
   }
@@ -282,37 +358,37 @@ const socket = connectSignaling({
   onMessage: receiveMessage,
   onClose: () => {
     registered = false;
-    startPreview.disabled = true;
-    closePeerConnection();
+    closeConnections();
     show("连接已断开");
   },
   onError: () => {
     registered = false;
-    startPreview.disabled = true;
-    closePeerConnection();
+    closeConnections();
     show("连接发生错误");
   }
 });
 
-startPreview.addEventListener("click", () => {
-  if (!registered || requestSent || startPreview.disabled)
-    return;
+for (const connection of Object.values(connections)) {
+  connection.button.addEventListener("click", () => {
+    if (!registered || connection.requestSent || connection.button.disabled)
+      return;
 
-  // 一次页面连接只发起一次请求，防止重复点击产生并发协商。
-  requestSent = true;
-  startPreview.disabled = true;
-  try {
-    sendSignal(socket, "video", { type: "request" });
-    show("已请求预览，等待 video 的 offer");
-  } catch (error) {
-    show("发送预览请求失败：" + error.message);
-  }
-});
+    // 每个身份在一次页面连接中只请求一次，两条连接可以同时协商。
+    connection.requestSent = true;
+    connection.button.disabled = true;
+    try {
+      sendSignal(socket, connection.role, { type: "request" });
+      show("已请求 " + connection.role + "，等待 offer");
+    } catch (error) {
+      closePeerConnection(connection, "failed");
+      show("发送 " + connection.role + " 请求失败：" + error.message);
+    }
+  });
+}
 
 window.addEventListener("pagehide", () => {
   pageClosing = true;
   registered = false;
-  startPreview.disabled = true;
-  closePeerConnection();
+  closeConnections();
   socket.close();
 });

@@ -7,8 +7,8 @@
 namespace lingmu::video {
 
 DDSFramePublisher::DDSFramePublisher()
-    : participant_(kDdsDomainId),
-      topic_(participant_, kFrameTopicName),
+    : participant_(common::kDdsDomainId),
+      topic_(participant_, common::kFrameTopicName),
       publisher_(participant_),
       writer_(publisher_, topic_,
               publisher_.default_datawriter_qos()
@@ -25,7 +25,7 @@ void DDSFramePublisher::publish(const FrameDescriptor& descriptor) {
 void DDSFramePublisher::log_info() const {
     spdlog::info("DDS frame publisher: domain={}, topic={}, "
                  "reliability=best_effort, history=keep_last_1, durability=volatile",
-                 kDdsDomainId, kFrameTopicName);
+                 common::kDdsDomainId, common::kFrameTopicName);
 }
 
 }  // namespace lingmu::video

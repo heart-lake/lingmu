@@ -1,7 +1,6 @@
 # WebRTC 信令协议
 
-本文定义 browser、video、tracker 经 server 交换信令的消息，不包含 WebRTC 视频或 DataChannel 业务数据。
-
+本文定义交换信令的消息
 ## peer connection 建立总体时序
 
 客户端 A、B 代表参与同一条 PeerConnection 的两个已登记身份。通用主流程如下：

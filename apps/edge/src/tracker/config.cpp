@@ -18,13 +18,12 @@
 namespace lingmu::tracker {
 namespace {
 
-namespace config_json = lingmu::config_json;
-using Json = config_json::Json;
+using Json = common::Json;
 
 constexpr std::int64_t kMicrosecondsPerMillisecond = 1000;
 
 std::int64_t read_milliseconds(const Json& document, const char* name) {
-    const auto milliseconds = config_json::read_u64(document, name);
+    const auto milliseconds = common::read_u64(document, name);
     constexpr auto kMaxMilliseconds =
         std::numeric_limits<std::int64_t>::max() /
         kMicrosecondsPerMillisecond;
@@ -39,9 +38,9 @@ std::int64_t read_milliseconds(const Json& document, const char* name) {
 
 double read_axis_number(const Json& document, const char* axis,
                         const char* name) {
-    const auto& axis_object = config_json::required_object(document, axis);
+    const auto& axis_object = common::required_object(document, axis);
     try {
-        return config_json::read_number<double>(axis_object, name);
+        return common::read_number<double>(axis_object, name);
     } catch (const std::invalid_argument& error) {
         const std::string message = error.what();
         const auto separator = message.find(": ");
@@ -54,6 +53,7 @@ double read_axis_number(const Json& document, const char* axis,
 
 Json make_section(const Config& config) {
     return {
+        {"signaling_server_url", config.signaling_server_url},
         {"control_period_ms",
          config.control_period_us / kMicrosecondsPerMillisecond},
         {"detection_timeout_ms",
@@ -136,9 +136,11 @@ Config Config::load(const std::filesystem::path& path) {
         if (!root.is_object())
             throw std::invalid_argument("root: must be a JSON object");
         const auto& document =
-            config_json::required_object(root, "tracker");
+            common::required_object(root, "tracker");
 
         Config config;
+        config.signaling_server_url =
+            common::read_string(document, "signaling_server_url");
         config.control_period_us =
             read_milliseconds(document, "control_period_ms");
         config.parameters.detection_timeout_us =
@@ -154,11 +156,11 @@ Config Config::load(const std::filesystem::path& path) {
             read_axis_number(document, "tilt", "deadzone_pixels"),
             read_axis_number(document, "tilt", "max_speed_deg_s")};
         const auto& gimbal =
-            config_json::required_object(document, "gimbal");
+            common::required_object(document, "gimbal");
         config.gimbal.device =
-            config_json::read_string(gimbal, "device");
+            common::read_string(gimbal, "device");
         config.gimbal.baud_rate =
-            config_json::read_u32(gimbal, "baud_rate");
+            common::read_u32(gimbal, "baud_rate");
         if (config.gimbal.baud_rate == 0)
             throw std::invalid_argument(
                 "gimbal.baud_rate: must be a positive uint32 integer");
@@ -249,6 +251,12 @@ void Config::validate_axis(const char* name,
 }
 
 void Config::validate() const {
+    const bool ws_url = signaling_server_url.rfind("ws://", 0) == 0 && signaling_server_url.size() > 5;
+    const bool wss_url = signaling_server_url.rfind("wss://", 0) == 0 && signaling_server_url.size() > 6;
+    if ((!ws_url && !wss_url) || signaling_server_url.find('\0') != std::string::npos ||
+        signaling_server_url.find_first_of(" \t\r\n") != std::string::npos)
+        throw std::invalid_argument("signaling_server_url: must be a non-empty ws:// or wss:// URL");
+
     if (control_period_us <= 0 || parameters.detection_timeout_us <= 0 ||
         parameters.manual_timeout_us <= 0)
         throw std::invalid_argument(
@@ -267,6 +275,7 @@ void Config::validate() const {
 }
 
 void Config::log_info() const {
+    spdlog::info("Tracker signaling: {}", signaling_server_url);
     spdlog::info("Tracker timing: control_period={} ms, "
                  "detection_timeout={} ms, manual_timeout={} ms",
                  control_period_us / double(kMicrosecondsPerMillisecond),

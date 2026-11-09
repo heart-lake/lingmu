@@ -131,6 +131,15 @@ set(NO_TESTS ON CACHE BOOL "Disable libdatachannel and libjuice tests" FORCE)
 set(LIBSRTP_TEST_APPS OFF CACHE BOOL "Disable libSRTP test applications" FORCE)
 add_subdirectory(third_party/libdatachannel EXCLUDE_FROM_ALL)
 
+add_library(lingmu_signaling STATIC src/common/signaling_client.cpp)
+target_include_directories(lingmu_signaling PUBLIC src/common)
+target_link_libraries(lingmu_signaling
+    PUBLIC LibDataChannel::LibDataChannel nlohmann_json::nlohmann_json
+    PRIVATE spdlog::spdlog
+)
+target_compile_options(lingmu_signaling PRIVATE -Wall -Wextra -Wpedantic)
+target_link_libraries(tracker PRIVATE lingmu_signaling LibDataChannel::LibDataChannel)
+
 add_executable(video)
 file(GLOB VIDEO_SOURCES CONFIGURE_DEPENDS "src/video/*.cpp")
 target_sources(video PRIVATE ${VIDEO_SOURCES})
@@ -139,6 +148,7 @@ target_link_libraries(video PRIVATE
     lingmu_logging
     nlohmann_json::nlohmann_json
     lingmu_config_json
+    lingmu_signaling
     rockchip_mpp
     rga_unit
     shared_frame_buffer
@@ -150,6 +160,51 @@ target_compile_options(video PRIVATE -Wall -Wextra -Wpedantic)
 
 include(CTest)
 if(BUILD_TESTING)
+    add_executable(tracker_config_test
+        tests/tracker_config_test.cpp
+        src/tracker/config.cpp
+        src/tracker/controller.cpp
+        src/tracker/gimbal.cpp
+    )
+    target_include_directories(tracker_config_test PRIVATE src/tracker)
+    target_link_libraries(tracker_config_test PRIVATE
+        lingmu_messages CycloneDDS-CXX::ddscxx
+        lingmu_config_json lingmu_logging Threads::Threads
+    )
+    target_compile_options(tracker_config_test PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME tracker_config COMMAND tracker_config_test "${CMAKE_CURRENT_SOURCE_DIR}/config/edge.json")
+    set_tests_properties(tracker_config PROPERTIES TIMEOUT 10)
+
+    add_executable(tracker_signaling_client_test
+        tests/tracker_signaling_client_test.cpp
+        src/tracker/tracker_signaling_client.cpp
+        src/tracker/peer_connection.cpp
+    )
+    target_include_directories(tracker_signaling_client_test PRIVATE src/tracker)
+    target_link_libraries(tracker_signaling_client_test PRIVATE
+        lingmu_signaling spdlog::spdlog Threads::Threads
+    )
+    target_compile_options(tracker_signaling_client_test PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME tracker_signaling_client COMMAND tracker_signaling_client_test)
+    set_tests_properties(tracker_signaling_client PROPERTIES TIMEOUT 30)
+
+    add_executable(video_signaling_client_test
+        tests/video_signaling_client_test.cpp
+        src/video/video_signaling_client.cpp
+        src/video/peer_connection.cpp
+    )
+    target_include_directories(video_signaling_client_test PRIVATE src/video)
+    target_link_libraries(video_signaling_client_test PRIVATE
+        lingmu_signaling
+        nlohmann_json::nlohmann_json
+        LibDataChannel::LibDataChannel
+        spdlog::spdlog
+        Threads::Threads
+    )
+    target_compile_options(video_signaling_client_test PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME video_signaling_client COMMAND video_signaling_client_test)
+    set_tests_properties(video_signaling_client PROPERTIES TIMEOUT 30)
+
     add_executable(gimbal_serial_test
         tests/gimbal_serial_test.cpp
         src/tracker/gimbal.cpp

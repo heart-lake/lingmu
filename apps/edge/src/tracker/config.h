@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <string>
 
 namespace lingmu::tracker {
 
@@ -23,6 +24,7 @@ public:
 
     // 零初值用于初始化，不是缺少 JSON 字段时的回退值。
     Parameters parameters{};
+    std::string signaling_server_url;
     std::int64_t control_period_us = 0;
     GimbalConfig gimbal;
 
