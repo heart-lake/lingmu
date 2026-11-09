@@ -53,6 +53,32 @@ server 登记成功后向该连接回复：
 
 接收方收到同样的 `type`、`src`、`dest` 和 `payload` 字段；回复时交换发送方和接收方身份。server 不单独发送转发成功的确认。目标未连接或发送失败时向发送方返回错误，不保存或重放信令。
 
+## 通用协商时序
+
+客户端 A、B 代表参与同一条 PeerConnection 的两个已登记身份。通用主流程如下：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant A as 客户端 A
+    participant S as Server
+    participant B as 客户端 B
+
+    A->>S: register(role=A)
+    S-->>A: registered(role=A)
+    B->>S: register(role=B)
+    S-->>B: registered(role=B)
+
+    A->>S: signal(src=A, dest=B, payload.type=offer)
+    S->>B: signal(src=A, dest=B, payload.type=offer)
+    B->>S: signal(src=B, dest=A, payload.type=answer)
+    S->>A: signal(src=B, dest=A, payload.type=answer)
+
+    Note over A,B: 双方应用 SDP 并完成 ICE/DTLS 后，PeerConnection 进入 connected。
+```
+
+上图只展示协议的通用主流程，省略请求触发、错误处理、重连和单独的 ICE 候选交换等分支。
+
 ## 视频预览协商
 
 browser 登记成功后可向 video 发送以下 `payload`，请求开始视频连接协商：
