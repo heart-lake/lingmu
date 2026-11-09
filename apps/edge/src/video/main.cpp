@@ -10,10 +10,12 @@
 
 #include <atomic>
 #include <cerrno>
+#include <chrono>
 #include <csignal>
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <thread>
 #include <spdlog/spdlog.h>
 #include <system_error>
 
@@ -32,6 +34,43 @@ void install_stop_handlers() {
     ::sigemptyset(&action.sa_mask);
     if (::sigaction(SIGINT, &action, nullptr) < 0 || ::sigaction(SIGTERM, &action, nullptr) < 0)
         throw std::system_error(errno, std::generic_category(), "sigaction");
+}
+
+// 当前只支持一次浏览器连接；在启动采集前完成协商，避免采集循环同时承担
+// 连接建立和帧处理两种职责。
+bool establish_browser_connection(lingmu::video::SignalingClient& signaling_client,
+                                  lingmu::video::PeerConnection& peer_connection) {
+    bool preview_requested = false;
+    bool offer_sent = false;
+
+    while (!stop_requested.load()) {
+        try {
+            if (!preview_requested && signaling_client.take_preview_request()) {
+                preview_requested = true;
+                peer_connection.apply_offer();
+            }
+
+            if (!offer_sent) {
+                if (const auto offer = peer_connection.take_offer()) {
+                    signaling_client.send_offer(*offer);
+                    offer_sent = true;
+                    spdlog::info("Video offer sent to browser with complete ICE candidates");
+                }
+            }
+
+            if (const auto answer = signaling_client.take_answer())
+                peer_connection.apply_answer(*answer);
+        } catch (const std::exception& error) {
+            spdlog::error("Video negotiation failed: {}", error.what());
+            return false;
+        }
+
+        if (peer_connection.is_connected())
+            return true;
+
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return false;
 }
 
 int run() {
@@ -72,6 +111,11 @@ int run() {
     camera.prepare_buffers(config.buffers);
     camera.log_buffers();
 
+    if (!establish_browser_connection(signaling_client, peer_connection)) {
+        spdlog::info("Video stopped before the browser connection was established");
+        return 0;
+    }
+
     const auto output_directory = std::filesystem::path(config.output).parent_path();
     if (!output_directory.empty())
         std::filesystem::create_directories(output_directory);
@@ -89,24 +133,9 @@ int run() {
 
     try {
         while (!stop_requested.load() && (config.frames == 0 || encoded < config.frames)) {
-            try {
-                if (signaling_client.take_preview_request())
-                    peer_connection.request_offer();
-
-                if (const auto offer = peer_connection.take_offer()) {
-                    signaling_client.send_offer(*offer);
-                    spdlog::info("Video offer sent to browser with complete ICE candidates");
-                }
-
-                if (const auto answer = signaling_client.take_answer())
-                    peer_connection.apply_answer(*answer);
-
-                if (peer_connection.take_keyframe_request()) {
-                    encoder.request_keyframe();
-                    spdlog::info("Requested H.264 IDR for browser video");
-                }
-            } catch (const std::exception& error) {
-                spdlog::error("Video negotiation failed: {}; local capture continues", error.what());
+            if (peer_connection.take_keyframe_request()) {
+                encoder.request_keyframe();
+                spdlog::info("Requested H.264 IDR for browser video");
             }
             const auto frame = camera.dequeue_frame();
             ++frame_id;

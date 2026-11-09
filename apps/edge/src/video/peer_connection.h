@@ -23,15 +23,17 @@ public:
     PeerConnection& operator=(const PeerConnection&) = delete;
 
     // 创建发送 H.264 的连接并开始收集候选；重复请求不创建第二条连接。
-    void request_offer();
+    void apply_offer();
     // 主线程轮询；收集完成后只返回一次 offer SDP，交给信令客户端封装发送。
     std::optional<std::string> take_offer();
     void apply_answer(const std::string& sdp);
+    bool is_connected() const noexcept;
     bool take_keyframe_request();
     void send_frame(const std::uint8_t* data, std::size_t size, std::int64_t timestamp_us);
 
 private:
     std::atomic_bool gathering_complete_{false};
+    std::atomic_bool connected_{false};
     std::shared_ptr<std::atomic_bool> keyframe_requested_ =
         std::make_shared<std::atomic_bool>(false);
     std::shared_ptr<rtc::PeerConnection> peer_;

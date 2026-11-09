@@ -69,6 +69,8 @@ video 返回的 `payload` 为：
 
 `request` 不携带 SDP；`offer.sdp` 必须为非空字符串，声明 video 向 browser 发送 H.264 视频，并在本地 ICE 候选收集完成后发送。当前采用局域网内直连候选，不依赖外部 STUN/TURN。同一次人工联调中只发起一次预览请求；重新发起时按 [系统设计的人工恢复流程](../系统设计与实施计划.md#33-远程控制与状态) 清理旧连接。
 
+video 在进入采集、编码和推流循环前等待本次连接建立；初始协商失败或 video 收到停止信号时不开始采集。
+
 browser 接受 offer 后，向 video 返回以下 `payload`：
 
 ```json

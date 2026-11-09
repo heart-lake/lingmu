@@ -66,7 +66,7 @@ PeerConnection::~PeerConnection() {
     }
 }
 
-void PeerConnection::request_offer() {
+void PeerConnection::apply_offer() {
     if (peer_) {
         spdlog::warn("Ignoring repeated preview request; video PeerConnection already exists");
         return;
@@ -76,7 +76,8 @@ void PeerConnection::request_offer() {
     // 当前为局域网直连，不配置外部 STUN/TURN；明确由本流程生成一次 offer。
     config.disableAutoNegotiation = true;
     peer_ = std::make_shared<rtc::PeerConnection>(config);
-    peer_->onStateChange([](rtc::PeerConnection::State state) {
+    peer_->onStateChange([this](rtc::PeerConnection::State state) {
+        connected_.store(state == rtc::PeerConnection::State::Connected);
         std::ostringstream text;
         text << state;
         spdlog::info("Video PeerConnection state: {}", text.str());
@@ -127,6 +128,10 @@ void PeerConnection::apply_answer(const std::string& sdp) {
 
     peer_->setRemoteDescription(rtc::Description(sdp, rtc::Description::Type::Answer));
     spdlog::info("Video answer applied; waiting for PeerConnection to connect");
+}
+
+bool PeerConnection::is_connected() const noexcept {
+    return connected_.load();
 }
 
 bool PeerConnection::take_keyframe_request() {
