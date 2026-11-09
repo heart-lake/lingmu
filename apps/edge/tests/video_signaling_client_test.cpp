@@ -68,7 +68,7 @@ public:
     }
 
     std::string url() const {
-        return "ws://127.0.0.1:" + std::to_string(server_.port()) + "/signaling";
+        return "ws://127.0.0.1:" + std::to_string(server_.port());
     }
 
     std::shared_ptr<rtc::WebSocket> socket() {

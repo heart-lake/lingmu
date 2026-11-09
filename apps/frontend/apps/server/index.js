@@ -1,11 +1,11 @@
-const http = require("node:http");
-const fs = require("node:fs");
-const path = require("node:path");
-const { WebSocket, WebSocketServer } = require("ws");
+import http from "node:http";
+import fs from "node:fs";
+import path from "node:path";
+import { WebSocket, WebSocketServer } from "ws";
 
 // 启动时指定网页目录，首页和 JavaScript 模块都从这里读取。
 if (!process.argv[2]) {
-  throw new Error("用法：node src/signaling_server.js <网页目录>");
+  throw new Error("用法: node index.js <网页目录>");
 }
 const webRoot = fs.realpathSync(process.argv[2]);
 if (!fs.statSync(webRoot).isDirectory()) {
@@ -27,7 +27,7 @@ function isWithinWebRoot(filePath) {
 }
 
 // 根据 URL 返回对应文件；只有根路径 / 对应首页。
-const server = http.createServer(async (request, response) => {
+const http_server = http.createServer(async (request, response) => {
   function reply(status, message, headers = {}) {
     response.writeHead(status, {
       "Content-Type": "text/plain; charset=utf-8",
@@ -82,16 +82,15 @@ const server = http.createServer(async (request, response) => {
 });
 
 // 在同一个服务上接受 WebSocket 连接。
-const sockets = new WebSocketServer({
-  server,
-  path: "/signaling"
+const socket_server = new WebSocketServer({
+  server: http_server
 });
 
 // Map 是一张查询表：通过身份找到对应的连接。
 const clients = new Map();
 const roles = ["browser", "video", "tracker"];
 
-sockets.on("connection", (socket) => {
+socket_server.on("connection", (socket) => {
   // 记录当前连接已经登记的身份。
   let role;
 
@@ -185,5 +184,5 @@ sockets.on("connection", (socket) => {
   socket.on("error", console.error);
 });
 
-server.listen(8080, "0.0.0.0");
+http_server.listen(8080, "0.0.0.0");
 console.log("点击 http://localhost:8080");

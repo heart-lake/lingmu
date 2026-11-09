@@ -2,7 +2,7 @@
   "video": {
     "device": "/dev/video0",
     "output": "tmp/camera.h264",
-    "signaling_server_url": "ws://127.0.0.1:8080/signaling",
+    "signaling_server_url": "ws://127.0.0.1:8080",
     "width": 640,
     "height": 480,
     "fps": 30,
@@ -21,7 +21,7 @@
     "nms_threshold": 0.45
   },
   "tracker": {
-    "signaling_server_url": "ws://127.0.0.1:8080/signaling",
+    "signaling_server_url": "ws://127.0.0.1:8080",
     "control_period_ms": 20,
     "detection_timeout_ms": 200,
     "manual_timeout_ms": 100,

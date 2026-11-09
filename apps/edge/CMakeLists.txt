@@ -7,7 +7,6 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# 子模块由 Git 固定版本；配置和构建时不自动下载依赖。
 find_package(CycloneDDS 11.0.1 EXACT CONFIG REQUIRED)
 find_package(CycloneDDS-CXX 11.0.1 EXACT CONFIG REQUIRED)
 find_package(Threads REQUIRED)

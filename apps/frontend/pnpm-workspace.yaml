@@ -1,0 +1,6 @@
+saveExact: true
+packages:
+  # 所有的业务应用
+  - 'apps/*'
+  # 所有的公共依赖包
+  - 'packages/*'

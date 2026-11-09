@@ -1,7 +1,7 @@
 // 通信模块通过回调通知页面，不直接操作页面元素。
 export function connectSignaling({ onOpen, onMessage, onClose, onError }) {
   const protocol = location.protocol === "https:" ? "wss:" : "ws:";
-  const socket = new WebSocket(`${protocol}//${location.host}/signaling`);
+  const socket = new WebSocket(`${protocol}//${location.host}`);
 
   socket.addEventListener("open", () => {
     onOpen();
