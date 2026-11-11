@@ -81,4 +81,4 @@ const http_server = http.createServer(async (request, response) => {
 });
 
 http_server.listen(8080, "0.0.0.0");
-console.log("点击 http://localhost:8080");
+console.log("点击 http://192.168.31.2:8080");

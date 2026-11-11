@@ -46,9 +46,21 @@ struct GimbalError {
     std::string message;
 };
 
+// 策略访问云台的抽象接口；生产实现是下方的串口 Gimbal，测试提供 Fake。
+class IGimbal {
+public:
+    virtual ~IGimbal() = default;
+
+    // 仅更新最新目标；true 不表示已发出、已获 C3 确认或已完成运动。
+    // expected_generation 可用于拒绝跨失联/恢复或输入超时计算出的旧目标。
+    virtual bool set_velocity(double pan_deg_s, double tilt_deg_s,
+        std::optional<std::uint64_t> expected_generation) = 0;
+    virtual GimbalStatus status() const = 0;
+};
+
 // 内部线程独占串口；公共控制、状态和回调注册接口通过互斥锁保护。
 // 非零目标须持续更新；每个轴超过目标有效期未更新时独立清零。
-class Gimbal {
+class Gimbal : public IGimbal {
 public:
     using ErrorCallback = std::function<void(const GimbalError&)>;
 
@@ -68,14 +80,14 @@ public:
     // 仅更新最新目标；true 不表示已发出、已获 C3 确认或已完成运动。
     // expected_generation 可用于拒绝跨失联/恢复或输入超时计算出的旧目标。
     bool set_velocity(double pan_deg_s, double tilt_deg_s,
-                      std::optional<std::uint64_t> expected_generation = {});
+                      std::optional<std::uint64_t> expected_generation = {}) override;
     bool set_pan_velocity(double pan_deg_s,
                           std::optional<std::uint64_t> expected_generation = {});
     bool set_tilt_velocity(double tilt_deg_s,
                            std::optional<std::uint64_t> expected_generation = {});
     // 清零缓冲区并唤醒线程尝试发送；不等待机械停稳。
     void stop();
-    GimbalStatus status() const;
+    GimbalStatus status() const override;
     // 回调在通信线程锁外执行，须短时、非阻塞；抛出的异常会被捕获。
     // 替换回调不等待在途旧回调；shutdown 完成后不会再回调。
     // 注册时若仍有当前异常，通信线程会补发该异常；正常周期心跳不回调。

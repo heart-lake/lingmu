@@ -1,7 +1,7 @@
 #pragma once
 
 #include "gimbal.h"
-#include "controller.h"
+#include "control_math.h"
 
 #include <cstdint>
 #include <filesystem>
@@ -21,7 +21,7 @@ public:
     void log_info() const;
 
     // 零初值用于初始化，不是缺少 JSON 字段时的回退值。
-    Parameters parameters{};
+    ControlParameters parameters{};
     std::string signaling_bind_address;
     std::uint32_t signaling_port = 0;
     std::int64_t control_period_us = 0;

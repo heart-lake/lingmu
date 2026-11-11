@@ -170,7 +170,7 @@ if(BUILD_TESTING)
     add_executable(tracker_config_test
         tests/tracker_config_test.cpp
         src/tracker/config.cpp
-        src/tracker/controller.cpp
+        src/tracker/control_math.cpp
         src/tracker/gimbal.cpp
     )
     target_include_directories(tracker_config_test PRIVATE src/tracker)
@@ -181,6 +181,22 @@ if(BUILD_TESTING)
     target_compile_options(tracker_config_test PRIVATE -Wall -Wextra -Wpedantic)
     add_test(NAME tracker_config COMMAND tracker_config_test "${CMAKE_CURRENT_SOURCE_DIR}/config/edge.json")
     set_tests_properties(tracker_config PROPERTIES TIMEOUT 10)
+
+    add_executable(tracker_strategy_test
+        tests/tracker_strategy_test.cpp
+        src/tracker/control_context.cpp
+        src/tracker/control_math.cpp
+        src/tracker/threaded_control_strategy.cpp
+        src/tracker/auto_control_strategy.cpp
+        src/tracker/manual_control_strategy.cpp
+    )
+    target_include_directories(tracker_strategy_test PRIVATE src/tracker)
+    target_link_libraries(tracker_strategy_test PRIVATE
+        lingmu_messages CycloneDDS-CXX::ddscxx lingmu_logging Threads::Threads
+    )
+    target_compile_options(tracker_strategy_test PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME tracker_strategy COMMAND tracker_strategy_test)
+    set_tests_properties(tracker_strategy PROPERTIES TIMEOUT 60)
 
     add_executable(tracker_signaling_server_test
         tests/tracker_signaling_server_test.cpp

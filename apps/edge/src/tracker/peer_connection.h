@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -12,9 +13,12 @@ class DataChannel;
 
 namespace lingmu::tracker {
 
-// 主线程管理的一条浏览器控制连接；当前只建立通道，不处理控制业务。
+// 主线程管理的一条浏览器控制连接；网络线程回调控制消息，发送接口可跨线程调用。
 class PeerConnection {
 public:
+    using ControlMessageHandler = std::function<void(const std::string&)>;
+    using ChannelOpenHandler = std::function<void()>;
+
     PeerConnection() = default;
     ~PeerConnection();
     PeerConnection(const PeerConnection&) = delete;
@@ -27,11 +31,18 @@ public:
     void apply_answer(const std::string& sdp);
     bool is_connected() const noexcept;
     bool is_channel_open() const noexcept;
+    // 回调在 libdatachannel 线程执行，须短时、非阻塞，不得销毁本对象。
+    void set_control_message_handler(ControlMessageHandler handler);
+    void set_channel_open_handler(ChannelOpenHandler handler);
+    // 通道未打开或发送失败返回 false；不抛出网络层异常。
+    bool send_control_message(const std::string& text);
 
 private:
     std::atomic_bool gathering_complete_{false};
     std::atomic_bool connected_{false};
     std::atomic_bool channel_open_{false};
+    ControlMessageHandler control_message_handler_;
+    ChannelOpenHandler channel_open_handler_;
     std::shared_ptr<rtc::PeerConnection> peer_;
     std::shared_ptr<rtc::DataChannel> control_channel_;
 };

@@ -1,6 +1,8 @@
 #include "peer_connection.h"
 
 #include <exception>
+#include <utility>
+#include <variant>
 #include <rtc/datachannel.hpp>
 #include <rtc/peerconnection.hpp>
 #include <spdlog/spdlog.h>
@@ -12,6 +14,8 @@ namespace lingmu::tracker {
 PeerConnection::~PeerConnection() {
     if (control_channel_)
         control_channel_->resetCallbacks();
+    control_message_handler_ = nullptr;
+    channel_open_handler_ = nullptr;
     if (!peer_)
         return;
 
@@ -52,6 +56,8 @@ void PeerConnection::apply_offer() {
     control_channel_->onOpen([this]() {
         channel_open_.store(true);
         spdlog::info("Tracker control DataChannel opened");
+        if (channel_open_handler_)
+            channel_open_handler_();
     });
     control_channel_->onClosed([this]() {
         channel_open_.store(false);
@@ -61,9 +67,13 @@ void PeerConnection::apply_offer() {
         channel_open_.store(false);
         spdlog::warn("Tracker control DataChannel error: {}", error);
     });
-    control_channel_->onMessage([](rtc::message_variant) {
-        // 消费并忽略消息，避免未接入业务处理时留在库的接收队列中。
-        spdlog::debug("Ignoring tracker control message; business handling is not connected");
+    control_channel_->onMessage([this](rtc::message_variant data) {
+        if (!std::holds_alternative<std::string>(data)) {
+            spdlog::warn("Ignoring binary control message; expected JSON text");
+            return;
+        }
+        if (control_message_handler_)
+            control_message_handler_(std::get<std::string>(data));
     });
 
     peer_->setLocalDescription(rtc::Description::Type::Offer);
@@ -98,6 +108,27 @@ bool PeerConnection::is_connected() const noexcept {
 
 bool PeerConnection::is_channel_open() const noexcept {
     return channel_open_.load();
+}
+
+void PeerConnection::set_control_message_handler(ControlMessageHandler handler) {
+    control_message_handler_ = std::move(handler);
+}
+
+void PeerConnection::set_channel_open_handler(ChannelOpenHandler handler) {
+    channel_open_handler_ = std::move(handler);
+}
+
+bool PeerConnection::send_control_message(const std::string& text) {
+    if (!channel_open_.load() || !control_channel_)
+        return false;
+
+    try {
+        control_channel_->send(text);
+        return true;
+    } catch (const std::exception& error) {
+        spdlog::warn("Sending tracker control message failed: {}", error.what());
+        return false;
+    }
 }
 
 }  // namespace lingmu::tracker

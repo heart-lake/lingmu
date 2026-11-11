@@ -14,6 +14,8 @@ namespace {
 
 using Json = nlohmann::json;
 
+constexpr std::size_t kMaxOutboundMessages = 16;
+
 std::string read_string(const Json& document, const char* name) {
     const auto field = document.find(name);
     if (field == document.end() || !field->is_string())
@@ -106,6 +108,7 @@ void SignalingServer::listen(const std::string& bind_address,
     };
 
     ws_server_->onClient(std::move(on_client));
+    sender_ = std::thread([this] { run_sender(); });
     spdlog::info("Signaling server listening on {}:{}",
                  bind_address, ws_server_->port());
 }
@@ -121,23 +124,22 @@ bool SignalingServer::has_browser() const {
 }
 
 void SignalingServer::send_offer(const std::string& sdp) {
-    std::shared_ptr<rtc::WebSocket> socket;
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        socket = socket_;
-    }
-    if (!socket || !socket->isOpen())
-        throw std::logic_error("signaling server has no active browser");
-
-    socket->send(Json{{"type", "offer"}, {"sdp", sdp}}.dump());
+    enqueue_payload(Json{{"type", "offer"}, {"sdp", sdp}}.dump());
 }
 
 void SignalingServer::shutdown() noexcept {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        shutting_down_ = true;
+    }
+    sender_wake_.notify_all();
+    if (sender_.joinable())
+        sender_.join();
+
     std::unique_ptr<rtc::WebSocketServer> server;
     std::shared_ptr<rtc::WebSocket> socket;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        shutting_down_ = true;
         server = std::move(ws_server_);
         socket = socket_;
         socket_.reset();
@@ -159,6 +161,48 @@ void SignalingServer::shutdown() noexcept {
         } catch (const std::exception& error) {
             spdlog::warn("Stopping signaling server failed: {}", error.what());
         }
+    }
+}
+
+void SignalingServer::enqueue_payload(std::string payload) {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (shutting_down_)
+            return;
+        // 缓冲区有界；极端积压时丢最旧消息，避免发送停滞导致内存增长。
+        if (outbound_.size() >= kMaxOutboundMessages) {
+            spdlog::warn("Signaling outbound buffer full; dropping the oldest message");
+            outbound_.pop_front();
+        }
+        outbound_.push_back(std::move(payload));
+    }
+    sender_wake_.notify_all();
+}
+
+void SignalingServer::run_sender() {
+    std::unique_lock<std::mutex> lock(mutex_);
+    while (!shutting_down_) {
+        if (outbound_.empty()) {
+            sender_wake_.wait(lock);
+            continue;
+        }
+
+        auto payload = std::move(outbound_.front());
+        outbound_.pop_front();
+        const auto socket = socket_;
+        // 浏览器断开后待发消息失去目的地，直接丢弃，新连接重新协商。
+        if (!socket) {
+            spdlog::debug("Dropping signaling payload without an active browser");
+            continue;
+        }
+
+        lock.unlock();
+        try {
+            socket->send(payload);
+        } catch (const std::exception& error) {
+            spdlog::warn("Sending signaling payload failed: {}", error.what());
+        }
+        lock.lock();
     }
 }
 

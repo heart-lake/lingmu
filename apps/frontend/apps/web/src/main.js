@@ -1,4 +1,6 @@
 import { connectSignaling, sendSignal } from "./signaling.js";
+import { createControlPanel } from "./control.js";
+import { createDetectionOverlay } from "./detection_overlay.js";
 
 const output = document.getElementById("output");
 const startPreview = document.getElementById("start-preview");
@@ -24,6 +26,16 @@ const connections = {
     document.getElementById("tracker-connection-state"),
     document.getElementById("tracker-offer"), document.getElementById("tracker-answer"))
 };
+
+function sendControlText(text) {
+  const channel = connections.tracker.channel;
+  if (channel && channel.readyState === "open")
+    channel.send(text);
+}
+
+const detectionOverlay = createDetectionOverlay(
+  document.getElementById("detection-overlay"));
+const controlPanel = createControlPanel({ send: sendControlText });
 
 let pageClosing = false;
 let videoTrack = null;
@@ -179,8 +191,11 @@ function closePeerConnection(connection, state = "closed") {
 
   if (connection.role === "video")
     clearVideo();
-  else
+  else {
     controlState.textContent = "未建立";
+    controlPanel.setConnected(false);
+    detectionOverlay.clear();
+  }
 
   if (connection.requestSent)
     connection.state.textContent = state;
@@ -258,11 +273,16 @@ function receiveControlChannel(connection, pc, event) {
 
   connection.channel = channel;
   const update = () => {
-    if (connection.pc === pc && connection.channel === channel)
-      controlState.textContent = channel.readyState;
+    controlState.textContent = channel.readyState;
+    const open = connection.pc === pc && connection.channel === channel &&
+      channel.readyState === "open";
+    controlPanel.setConnected(open);
+    if (!open)
+      detectionOverlay.clear();
   };
   channel.onopen = update;
   channel.onclose = update;
+  channel.onmessage = (event) => handleControlMessage(String(event.data));
   channel.onerror = () => {
     if (connection.pc === pc && connection.channel === channel) {
       controlState.textContent = "error";
@@ -270,6 +290,25 @@ function receiveControlChannel(connection, pc, event) {
     }
   };
   update();
+}
+
+function handleControlMessage(text) {
+  let message;
+  try {
+    message = JSON.parse(text);
+  } catch {
+    show("忽略无法解析的 control 消息");
+    return;
+  }
+  if (!message || typeof message !== "object" || Array.isArray(message))
+    return;
+
+  if (message.type === "status")
+    controlPanel.applyStatus(message);
+  else if (message.type === "detection")
+    detectionOverlay.draw(message);
+  else
+    show("收到未知 control 消息类型：" + message.type);
 }
 
 async function answerOffer(connection, payload) {
