@@ -1,36 +1,32 @@
 // 通信模块通过回调通知页面，不直接操作页面元素。
-export function connectSignaling({ onOpen, onMessage, onClose, onError }) {
+const signalingPorts = {
+  video: 8081,
+  tracker: 8082
+};
+
+export function connectSignaling(role, { onOpen, onMessage, onClose, onError }) {
+  if (!Object.hasOwn(signalingPorts, role))
+    throw new Error("不支持的信令端点：" + role);
+
   const protocol = location.protocol === "https:" ? "wss:" : "ws:";
-  const socket = new WebSocket(`${protocol}//${location.host}`);
+  const socket = new WebSocket(
+    `${protocol}//${location.hostname}:${signalingPorts[role]}`
+  );
 
-  socket.addEventListener("open", () => {
-    onOpen();
-    socket.send(JSON.stringify({
-      type: "register",
-      role: "browser"
-    }));
-  });
-
-  socket.addEventListener("message", (event) => onMessage(event.data));
-  socket.addEventListener("close", () => onClose());
-  socket.addEventListener("error", () => onError());
+  socket.onopen = onOpen;
+  socket.onmessage = (event) => onMessage(event.data);
+  socket.onclose = onClose;
+  socket.onerror = onError;
 
   return socket;
 }
 
-// 收到 registered 回复后调用；socket 是 connectSignaling 返回的连接。
-export function sendSignal(socket, dest, payload) {
-  if (socket.readyState !== WebSocket.OPEN) {
+// socket 是 connectSignaling 返回的连接；这里直接发送协议 payload。
+export function sendSignal(socket, payload) {
+  if (socket.readyState !== WebSocket.OPEN)
     throw new Error("WebSocket 尚未连接");
-  }
-  if (payload === undefined) {
+  if (payload === undefined)
     throw new Error("必须提供 payload");
-  }
 
-  socket.send(JSON.stringify({
-    type: "signal",
-    src: "browser",
-    dest,
-    payload
-  }));
+  socket.send(JSON.stringify(payload));
 }

@@ -12,9 +12,7 @@ class Config {
 public:
     // 加载并校验配置，不打开摄像头或视频输出文件。
     static Config load(const std::filesystem::path& path);
-    // main() 在启动业务线程前调用一次；重复初始化视为程序错误。
-    static void init(const std::filesystem::path& path);
-    // 返回进程内只读配置；初始化前访问是程序错误。
+    // 首次调用时从 config/edge.json 加载进程内只读配置。
     static const Config& instance();
     // 非法配置抛出带字段名的异常。
     void validate() const;
@@ -22,7 +20,8 @@ public:
 
     std::string device;
     std::string output;
-    std::string signaling_server_url;
+    std::string signaling_bind_address;
+    std::uint32_t signaling_port = 0;
     std::uint32_t width = 0;
     std::uint32_t height = 0;
     std::uint32_t fps = 0;
@@ -37,6 +36,7 @@ public:
 private:
     static void validate_path(const std::string& value, const char* field);
     static void validate_positive(std::uint32_t value, const char* field);
+    void validate_signaling() const;
 };
 
 }  // namespace lingmu::video

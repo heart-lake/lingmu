@@ -170,11 +170,7 @@ importers:
         specifier: runtime:24.0.0
         version: runtime:24.0.0
 
-  apps/server:
-    dependencies:
-      ws:
-        specifier: 8.22.1
-        version: 8.22.1
+  apps/server: {}
 
   apps/web: {}
 
@@ -290,20 +286,6 @@ packages:
     version: 24.0.0
     hasBin: true
 
-  ws@8.22.1:
-    resolution: {integrity: sha512-oyL6OPYme/CmiFvNuGzeoxCJ4nOrZE2O1FwM9MWM1AsGri6nLXB2pg+lNA8aLeXMSav0J6eIVS1j6vUPzUtK9g==}
-    engines: {node: '>=10.0.0'}
-    peerDependencies:
-      bufferutil: ^4.0.1
-      utf-8-validate: '>=5.0.2'
-    peerDependenciesMeta:
-      bufferutil:
-        optional: true
-      utf-8-validate:
-        optional: true
-
 snapshots:
 
   node@runtime:24.0.0: {}
-
-  ws@8.22.1: {}

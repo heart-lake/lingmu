@@ -3,7 +3,7 @@
 #include "config.h"
 #include "controller.h"
 #include "peer_connection.h"
-#include "tracker_signaling_client.h"
+#include "tracker_signaling_server.h"
 
 #include <atomic>
 #include <cerrno>
@@ -58,11 +58,12 @@ int run() {
     config.log_info();
 
     lingmu::tracker::PeerConnection peer_connection;
-    lingmu::tracker::TrackerSignalingClient signaling_client{peer_connection};
+    lingmu::tracker::TrackerSignalingServer signaling_server{peer_connection};
     try {
-        signaling_client.connect(config.signaling_server_url);
+        signaling_server.listen(config.signaling_bind_address,
+                                config.signaling_port);
     } catch (const std::exception& error) {
-        spdlog::warn("Tracker signaling connection failed: {}; local tracking continues",
+        spdlog::warn("Tracker signaling server failed to listen: {}; local tracking continues",
                      error.what());
     }
 
@@ -115,7 +116,7 @@ int run() {
 
         // 协商按控制周期推进，不等待浏览器，也不因协商失败中断本地跟踪。
         try {
-            signaling_client.process();
+            signaling_server.process();
         } catch (const std::exception& error) {
             spdlog::warn("Tracker negotiation failed: {}; local tracking continues",
                          error.what());
@@ -186,7 +187,6 @@ int main() {
     try {
         // 先初始化日志，再创建业务静态单例，退出时业务单例先析构。
         lingmu::common::init_logging("tracker");
-        lingmu::tracker::Config::init("config/edge.json");
         exit_code = run();
     } catch (const std::exception& error) {
         spdlog::error("{}", error.what());

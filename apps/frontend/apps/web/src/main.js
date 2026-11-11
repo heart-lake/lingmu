@@ -14,7 +14,7 @@ function connection(role, button, state, remoteOffer, localAnswer) {
   return {
     role, button, state, offer: remoteOffer, answer: localAnswer,
     requestSent: false, offerReceived: false, stopped: false, pc: null,
-    cancelIceGathering: null, channel: null
+    socket: null, cancelIceGathering: null, channel: null
   };
 }
 
@@ -25,7 +25,6 @@ const connections = {
     document.getElementById("tracker-offer"), document.getElementById("tracker-answer"))
 };
 
-let registered = false;
 let pageClosing = false;
 let videoTrack = null;
 let videoFrameCallback = null;
@@ -149,6 +148,20 @@ function receiveVideoTrack(pc, event) {
   playVideo(pc, track);
 }
 
+function closeSignaling(connection) {
+  const socket = connection.socket;
+  connection.socket = null;
+  if (!socket)
+    return;
+
+  socket.onopen = null;
+  socket.onmessage = null;
+  socket.onclose = null;
+  socket.onerror = null;
+  if (socket.readyState === WebSocket.CONNECTING || socket.readyState === WebSocket.OPEN)
+    socket.close();
+}
+
 function closePeerConnection(connection, state = "closed") {
   connection.stopped = true;
   if (connection.cancelIceGathering)
@@ -180,6 +193,8 @@ function closePeerConnection(connection, state = "closed") {
     if (connection.role === "video")
       videoState.textContent = "视频连接已" + (state === "failed" ? "失败" : "关闭");
   }
+
+  closeSignaling(connection);
 }
 
 function closeConnections() {
@@ -190,9 +205,9 @@ function closeConnections() {
 }
 
 function requireActiveConnection(connection, pc) {
-  if (pageClosing || !registered || connection.pc !== pc ||
+  if (pageClosing || !connection.socket || connection.pc !== pc ||
       pc.connectionState === "closed" || pc.connectionState === "failed" ||
-      socket.readyState !== WebSocket.OPEN)
+      connection.socket.readyState !== WebSocket.OPEN)
     throw new Error("协商已终止，不能继续发送 answer");
 }
 
@@ -290,105 +305,91 @@ async function answerOffer(connection, payload) {
   if (!description || description.type !== "answer" || !description.sdp.trim())
     throw new Error("未生成有效的本地 answer");
 
-  sendSignal(socket, connection.role, { type: "answer", sdp: description.sdp });
+  sendSignal(connection.socket, { type: "answer", sdp: description.sdp });
   connection.answer.textContent = description.sdp;
   show("已向 " + connection.role + " 发送包含完整 ICE 候选的 answer，等待 WebRTC 连接建立");
 }
 
-async function receiveMessage(text) {
-  if (pageClosing || socket.readyState !== WebSocket.OPEN)
+async function receiveMessage(connection, text) {
+  if (pageClosing || !connection.socket ||
+      connection.socket.readyState !== WebSocket.OPEN)
     return;
 
-  let connection = null;
   try {
     const message = JSON.parse(text);
     if (!message || typeof message !== "object" || Array.isArray(message))
       throw new Error("消息必须是 JSON 对象");
 
-    if (message.type === "registered" && message.role === "browser") {
-      registered = true;
-      for (const peer of Object.values(connections))
-        peer.button.disabled = peer.requestSent || peer.stopped;
-      show("browser 登记成功，可以请求视频或连接 tracker");
-    } else if (message.type === "error") {
-      // 服务端错误不带 dest，无法可靠归属；已建立的连接继续运行。
-      for (const peer of Object.values(connections)) {
-        if (peer.requestSent && peer.pc?.connectionState !== "connected") {
-          peer.button.disabled = true;
-          closePeerConnection(peer, "failed");
-        }
-      }
-      show("服务端错误：" + (typeof message.message === "string" ? message.message : "未知错误"));
-    } else if (message.type === "signal") {
-      if (message.src !== "video" && message.src !== "tracker")
-        throw new Error("不支持的信令来源");
+    if (message.type !== "offer")
+      throw new Error("预期收到 offer");
+    if (!connection.requestSent || connection.stopped)
+      throw new Error("offer 与当前 " + connection.role + " 请求不匹配");
+    if (typeof message.sdp !== "string" || !message.sdp.trim())
+      throw new Error("offer 必须包含 SDP 文本");
 
-      connection = connections[message.src];
-      if (!registered || !connection.requestSent || connection.stopped || message.dest !== "browser")
-        throw new Error("信令与当前 " + connection.role + " 请求不匹配");
-
-      const payload = message.payload;
-      if (!payload || typeof payload !== "object" || Array.isArray(payload) ||
-          payload.type !== "offer" || typeof payload.sdp !== "string" || !payload.sdp.trim())
-        throw new Error("预期收到包含 SDP 文本的 offer");
-
-      if (connection.offerReceived) {
-        show("忽略重复的 " + connection.role + " offer");
-        return;
-      }
-
-      connection.offerReceived = true;
-      connection.offer.textContent = payload.sdp;
-      show("已收到 " + connection.role + " 的 offer，正在生成 answer");
-      await answerOffer(connection, payload);
-    } else
-      throw new Error("不支持的消息类型或登记身份");
-  } catch (error) {
-    if (connection) {
-      connection.button.disabled = true;
-      closePeerConnection(connection, "failed");
+    if (connection.offerReceived) {
+      show("忽略重复的 " + connection.role + " offer");
+      return;
     }
-    if (!pageClosing && socket.readyState === WebSocket.OPEN)
+
+    connection.offerReceived = true;
+    connection.offer.textContent = message.sdp;
+    show("已收到 " + connection.role + " 的 offer，正在生成 answer");
+    await answerOffer(connection, message);
+  } catch (error) {
+    connection.button.disabled = true;
+    closePeerConnection(connection, "failed");
+    if (!pageClosing)
       show("消息处理失败：" + error.message);
   }
 }
 
-const socket = connectSignaling({
-  onOpen: () => show("连接成功"),
-  onMessage: receiveMessage,
-  onClose: () => {
-    registered = false;
-    closeConnections();
-    show("连接已断开");
-  },
-  onError: () => {
-    registered = false;
-    closeConnections();
-    show("连接发生错误");
-  }
-});
+function handleSignalingClose(connection) {
+  if (!connection.socket)
+    return;
 
-for (const connection of Object.values(connections)) {
-  connection.button.addEventListener("click", () => {
-    if (!registered || connection.requestSent || connection.button.disabled)
-      return;
-
-    // 每个身份在一次页面连接中只请求一次，两条连接可以同时协商。
-    connection.requestSent = true;
-    connection.button.disabled = true;
-    try {
-      sendSignal(socket, connection.role, { type: "request" });
-      show("已请求 " + connection.role + "，等待 offer");
-    } catch (error) {
-      closePeerConnection(connection, "failed");
-      show("发送 " + connection.role + " 请求失败：" + error.message);
-    }
-  });
+  connection.socket = null;
+  if (!pageClosing)
+    show(connection.role + " 信令连接已断开");
+  closePeerConnection(connection, "failed");
 }
+
+function requestConnection(connection) {
+  if (pageClosing || connection.requestSent || connection.button.disabled)
+    return;
+
+  // 每个身份在一次页面连接中只请求一次，两条直连信令可以同时协商。
+  connection.requestSent = true;
+  connection.button.disabled = true;
+  try {
+    connection.socket = connectSignaling(connection.role, {
+      onOpen: () => {
+        show("已连接 " + connection.role + " 信令端点");
+        try {
+          sendSignal(connection.socket, { type: "request" });
+          show("已请求 " + connection.role + "，等待 offer");
+        } catch (error) {
+          closePeerConnection(connection, "failed");
+          show("发送 " + connection.role + " 请求失败：" + error.message);
+        }
+      },
+      onMessage: (text) => receiveMessage(connection, text),
+      onClose: () => handleSignalingClose(connection),
+      onError: () => {
+        if (!pageClosing)
+          show(connection.role + " 信令连接发生错误");
+      }
+    });
+  } catch (error) {
+    closePeerConnection(connection, "failed");
+    show("创建 " + connection.role + " 信令连接失败：" + error.message);
+  }
+}
+
+for (const connection of Object.values(connections))
+  connection.button.addEventListener("click", () => requestConnection(connection));
 
 window.addEventListener("pagehide", () => {
   pageClosing = true;
-  registered = false;
   closeConnections();
-  socket.close();
 });

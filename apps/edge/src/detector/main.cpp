@@ -97,7 +97,6 @@ int main() {
     int exit_code = 0;
     try {
         lingmu::common::init_logging("detector");
-        lingmu::detector::Config::init("config/edge.json");
         exit_code = run();
     } catch (const std::exception& error) {
         spdlog::error("{}", error.what());

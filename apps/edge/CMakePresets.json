@@ -2,7 +2,7 @@
   "version": 3,
   "configurePresets": [
     {
-      "name": "debug_config",
+      "name": "debug",
       "generator": "Unix Makefiles",
       "binaryDir": "${sourceDir}/build/lingmu",
       "cacheVariables": {
@@ -14,15 +14,15 @@
   ],
   "buildPresets": [
     {
-      "name": "debug_build",
-      "configurePreset": "debug_config",
+      "name": "debug",
+      "configurePreset": "debug",
       "jobs": 8
     }
   ],
   "testPresets": [
     {
-      "name": "debug_test",
-      "configurePreset": "debug_config",
+      "name": "debug",
+      "configurePreset": "debug",
       "output": {
         "outputOnFailure": true
       }

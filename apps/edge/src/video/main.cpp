@@ -5,7 +5,7 @@
 #include "shared_frame_buffer.h"
 #include "config.h"
 #include "peer_connection.h"
-#include "video_signaling_client.h"
+#include "video_signaling_server.h"
 #include "v4l2_capture.h"
 
 #include <atomic>
@@ -38,11 +38,11 @@ void install_stop_handlers() {
 
 // 当前只支持一次浏览器连接；在启动采集前完成协商，避免采集循环同时承担
 // 连接建立和帧处理两种职责。
-bool establish_browser_connection(lingmu::common::SignalingClient& signaling_client,
+bool establish_browser_connection(lingmu::common::SignalingServer& signaling_server,
                                   lingmu::video::PeerConnection& peer_connection) {
     while (!stop_requested.load()) {
         try {
-            signaling_client.process();
+            signaling_server.process();
         } catch (const std::exception& error) {
             spdlog::error("Video negotiation failed: {}", error.what());
             return false;
@@ -65,8 +65,8 @@ int run() {
     config.log_info();
 
     lingmu::video::PeerConnection peer_connection;
-    lingmu::video::VideoSignalingClient signaling_client{peer_connection};
-    signaling_client.connect(config.signaling_server_url);
+    lingmu::video::SignalingServer signaling_server{peer_connection};
+    signaling_server.listen(config.signaling_bind_address, config.signaling_port);
 
     auto shared_frames = lingmu::common::SharedFrameBuffer::create(config.shared_memory_name,
         config.shared_memory_slots, config.width, config.height);
@@ -94,7 +94,7 @@ int run() {
     camera.prepare_buffers(config.buffers);
     camera.log_buffers();
 
-    if (!establish_browser_connection(signaling_client, peer_connection)) {
+    if (!establish_browser_connection(signaling_server, peer_connection)) {
         spdlog::info("Video stopped before the browser connection was established");
         return 0;
     }
@@ -156,7 +156,6 @@ int main() {
     int exit_code = 0;
     try {
         lingmu::common::init_logging("video");
-        lingmu::video::Config::init("config/edge.json");
         exit_code = run();
     } catch (const std::exception& error) {
         spdlog::error("{}", error.what());

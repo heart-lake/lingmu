@@ -1,7 +1,6 @@
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
-import { WebSocket, WebSocketServer } from "ws";
 
 // 启动时指定网页目录，首页和 JavaScript 模块都从这里读取。
 if (!process.argv[2]) {
@@ -79,109 +78,6 @@ const http_server = http.createServer(async (request, response) => {
       reply(500, "Internal Server Error");
     }
   }
-});
-
-// 在同一个服务上接受 WebSocket 连接。
-const socket_server = new WebSocketServer({
-  server: http_server
-});
-
-// Map 是一张查询表：通过身份找到对应的连接。
-const clients = new Map();
-const roles = ["browser", "video", "tracker"];
-
-socket_server.on("connection", (socket) => {
-  // 记录当前连接已经登记的身份。
-  let role;
-
-  function reply(message) {
-    if (socket.readyState === WebSocket.OPEN) {
-      socket.send(JSON.stringify(message));
-    }
-  }
-
-  socket.on("message", (data) => {
-    let message;
-
-    // JSON.parse 把收到的 JSON 文本转换为 JavaScript 对象。
-    try {
-      message = JSON.parse(data.toString());
-    } catch {
-      reply({ type: "error", message: "消息必须是合法 JSON" });
-      return;
-    }
-
-    if (!message || typeof message !== "object" || Array.isArray(message)) {
-      reply({ type: "error", message: "消息必须是 JSON 对象" });
-      return;
-    }
-
-    if (message.type === "register") {
-      if (!roles.includes(message.role)) {
-        reply({ type: "error", message: "登记消息格式错误" });
-        return;
-      }
-      if (role) {
-        reply({ type: "error", message: "当前连接已经登记" });
-        return;
-      }
-      if (clients.has(message.role)) {
-        reply({ type: "error", message: "该身份已有连接" });
-        return;
-      }
-
-      role = message.role;
-      clients.set(role, socket);
-
-      console.log("客户端已登记：", role);
-      reply({ type: "registered", role });
-      return;
-    }
-
-    if (message.type !== "signal") {
-      reply({ type: "error", message: "不支持的消息类型" });
-      return;
-    }
-    if (!role) {
-      reply({ type: "error", message: "请先登记身份" });
-      return;
-    }
-    if (message.src !== role) {
-      reply({ type: "error", message: "src 与已登记身份不一致" });
-      return;
-    }
-    if (!roles.includes(message.dest) || !Object.hasOwn(message, "payload")) {
-      reply({ type: "error", message: "信令消息格式错误" });
-      return;
-    }
-
-    const target = clients.get(message.dest);
-    if (!target || target.readyState !== WebSocket.OPEN) {
-      reply({ type: "error", message: "目标未连接：" + message.dest });
-      return;
-    }
-
-    // src 使用该连接已登记的身份，payload 按原 JSON 内容转发。
-    target.send(JSON.stringify({
-      type: "signal",
-      src: role,
-      dest: message.dest,
-      payload: message.payload
-    }), (error) => {
-      if (error) {
-        reply({ type: "error", message: "发送失败：" + message.dest });
-      }
-    });
-  });
-
-  socket.on("close", () => {
-    if (role && clients.get(role) === socket) {
-      clients.delete(role);
-      console.log("客户端已离线：", role);
-    }
-  });
-
-  socket.on("error", console.error);
 });
 
 http_server.listen(8080, "0.0.0.0");

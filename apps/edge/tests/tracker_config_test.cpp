@@ -39,8 +39,11 @@ public:
 void check_config(const std::filesystem::path& source) {
     const auto original = Json::parse(std::ifstream(source));
     auto config = lingmu::tracker::Config::load(source);
-    expect(config.signaling_server_url == original.at("tracker").at("signaling_server_url"),
-           "tracker did not load its signaling URL");
+    expect(config.signaling_bind_address ==
+               original.at("tracker").at("signaling_bind_address") &&
+               config.signaling_port ==
+                   original.at("tracker").at("signaling_port"),
+           "tracker did not load its signaling listener");
 
     TemporaryDirectory temporary;
     const auto destination = temporary.path / "edge.json";
@@ -48,28 +51,42 @@ void check_config(const std::filesystem::path& source) {
         std::ofstream output(destination);
         output << original.dump(2);
     }
-    config.signaling_server_url = "wss://example.invalid/custom-signaling";
+    config.signaling_bind_address = "127.0.0.1";
+    config.signaling_port = 18082;
     config.save(destination);
     const auto saved = Json::parse(std::ifstream(destination));
     expect(saved.at("video") == original.at("video") &&
            saved.at("detector") == original.at("detector"),
            "saving tracker changed another configuration section");
     const auto reloaded = lingmu::tracker::Config::load(destination);
-    expect(reloaded.signaling_server_url == config.signaling_server_url,
-           "saving tracker lost its signaling URL");
+    expect(reloaded.signaling_bind_address == config.signaling_bind_address &&
+               reloaded.signaling_port == config.signaling_port,
+           "saving tracker lost its signaling listener");
     expect(reloaded.control_period_us == config.control_period_us &&
            reloaded.gimbal.device == config.gimbal.device,
            "saving tracker changed existing settings");
 
-    for (const std::string url : {"", "http://localhost/signaling", "ws://", "ws://bad host/"}) {
-        config.signaling_server_url = url;
+    for (const std::string address : {"", "0.0.0.0 ", "bad host"}) {
+        config.signaling_bind_address = address;
         bool rejected = false;
         try {
             config.validate();
         } catch (const std::invalid_argument&) {
             rejected = true;
         }
-        expect(rejected, "tracker accepted an invalid signaling URL");
+        expect(rejected, "tracker accepted an invalid signaling bind address");
+    }
+
+    config.signaling_bind_address = "0.0.0.0";
+    for (const std::uint32_t port : {0, 65536}) {
+        config.signaling_port = port;
+        bool rejected = false;
+        try {
+            config.validate();
+        } catch (const std::invalid_argument&) {
+            rejected = true;
+        }
+        expect(rejected, "tracker accepted an invalid signaling port");
     }
 }
 

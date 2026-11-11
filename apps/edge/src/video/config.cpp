@@ -2,7 +2,6 @@
 #include "config_json.h"
 
 #include <fstream>
-#include <memory>
 #include <spdlog/spdlog.h>
 #include <stdexcept>
 
@@ -11,7 +10,7 @@ namespace {
 
 using Json = common::Json;
 
-std::unique_ptr<const Config> the_config;
+constexpr char kConfigPath[] = "config/edge.json";
 
 }  // namespace
 
@@ -29,8 +28,10 @@ Config Config::load(const std::filesystem::path& path) {
         Config config;
         config.device = common::read_string(document, "device");
         config.output = common::read_string(document, "output");
-        config.signaling_server_url =
-            common::read_string(document, "signaling_server_url");
+        config.signaling_bind_address =
+            common::read_string(document, "signaling_bind_address");
+        config.signaling_port =
+            common::read_u32(document, "signaling_port");
         config.width = common::read_u32(document, "width");
         config.height = common::read_u32(document, "height");
         config.fps = common::read_u32(document, "fps");
@@ -50,19 +51,9 @@ Config Config::load(const std::filesystem::path& path) {
     }
 }
 
-void Config::init(const std::filesystem::path& path) {
-    if (the_config)
-        throw std::logic_error("video config has already been initialized");
-
-    std::unique_ptr<const Config> loaded =
-        std::make_unique<Config>(Config::load(path));
-    the_config = std::move(loaded);
-}
-
 const Config& Config::instance() {
-    if (!the_config)
-        throw std::logic_error("video config is not initialized");
-    return *the_config;
+    static const Config config = Config::load(kConfigPath);
+    return config;
 }
 
 void Config::validate_path(const std::string& value, const char* field) {
@@ -77,14 +68,25 @@ void Config::validate_positive(std::uint32_t value, const char* field) {
         throw std::invalid_argument(std::string(field) + ": must be between 1 and 2147483647");
 }
 
+void Config::validate_signaling() const {
+    if (signaling_bind_address.empty() ||
+        signaling_bind_address.find_first_of(" \t\r\n") !=
+            std::string::npos)
+        throw std::invalid_argument(
+            "signaling_bind_address: must be a non-empty address without whitespace");
+    if (signaling_bind_address.find('\0') != std::string::npos)
+        throw std::invalid_argument(
+            "signaling_bind_address: must not contain a NUL byte");
+    if (signaling_port == 0 ||
+        signaling_port > std::numeric_limits<std::uint16_t>::max())
+        throw std::invalid_argument(
+            "signaling_port: must be between 1 and 65535");
+}
+
 void Config::validate() const {
     validate_path(device, "device");
     validate_path(output, "output");
-    const bool ws_url = signaling_server_url.rfind("ws://", 0) == 0 && signaling_server_url.size() > 5;
-    const bool wss_url = signaling_server_url.rfind("wss://", 0) == 0 && signaling_server_url.size() > 6;
-    if ((!ws_url && !wss_url) || signaling_server_url.find('\0') != std::string::npos ||
-        signaling_server_url.find_first_of(" \t\r\n") != std::string::npos)
-        throw std::invalid_argument("signaling_server_url: must be a non-empty ws:// or wss:// URL");
+    validate_signaling();
     validate_positive(width, "width");
     validate_positive(height, "height");
     if (width % 2 != 0)
@@ -113,7 +115,8 @@ void Config::validate() const {
 }
 
 void Config::log_info() const {
-    spdlog::info("Video signaling: {}", signaling_server_url);
+    spdlog::info("Video signaling: bind={}, port={}",
+                 signaling_bind_address, signaling_port);
     spdlog::info("Video capture: device={}, image={}x{}, format=YUYV, fps={}, "
                  "rotation={} degrees, buffers={}",
                  device, width, height, fps, rotation, buffers);

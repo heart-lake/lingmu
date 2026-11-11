@@ -6,7 +6,6 @@
 #include <fstream>
 #include <initializer_list>
 #include <limits>
-#include <memory>
 #include <spdlog/spdlog.h>
 #include <stdexcept>
 #include <string>
@@ -36,6 +35,8 @@ std::int64_t read_milliseconds(const Json& document, const char* name) {
            kMicrosecondsPerMillisecond;
 }
 
+constexpr char kConfigPath[] = "config/edge.json";
+
 double read_axis_number(const Json& document, const char* axis,
                         const char* name) {
     const auto& axis_object = common::required_object(document, axis);
@@ -53,7 +54,8 @@ double read_axis_number(const Json& document, const char* axis,
 
 Json make_section(const Config& config) {
     return {
-        {"signaling_server_url", config.signaling_server_url},
+        {"signaling_bind_address", config.signaling_bind_address},
+        {"signaling_port", config.signaling_port},
         {"control_period_ms",
          config.control_period_us / kMicrosecondsPerMillisecond},
         {"detection_timeout_ms",
@@ -119,8 +121,6 @@ private:
     int fd_ = -1;
 };
 
-std::unique_ptr<const Config> the_config;
-
 }  // namespace
 
 Config Config::load(const std::filesystem::path& path) {
@@ -139,8 +139,10 @@ Config Config::load(const std::filesystem::path& path) {
             common::required_object(root, "tracker");
 
         Config config;
-        config.signaling_server_url =
-            common::read_string(document, "signaling_server_url");
+        config.signaling_bind_address =
+            common::read_string(document, "signaling_bind_address");
+        config.signaling_port =
+            common::read_u32(document, "signaling_port");
         config.control_period_us =
             read_milliseconds(document, "control_period_ms");
         config.parameters.detection_timeout_us =
@@ -175,19 +177,9 @@ Config Config::load(const std::filesystem::path& path) {
     }
 }
 
-void Config::init(const std::filesystem::path& path) {
-    if (the_config)
-        throw std::logic_error("tracker config has already been initialized");
-
-    std::unique_ptr<const Config> loaded =
-        std::make_unique<Config>(Config::load(path));
-    the_config = std::move(loaded);
-}
-
 const Config& Config::instance() {
-    if (!the_config)
-        throw std::logic_error("tracker config is not initialized");
-    return *the_config;
+    static const Config config = Config::load(kConfigPath);
+    return config;
 }
 
 void Config::save(const std::filesystem::path& path) const {
@@ -250,12 +242,22 @@ void Config::validate_axis(const char* name,
     }
 }
 
+void Config::validate_signaling(const std::string& bind_address,
+                                std::uint32_t port) {
+    if (bind_address.empty() ||
+        bind_address.find_first_of(" \t\r\n") != std::string::npos)
+        throw std::invalid_argument(
+            "signaling_bind_address: must be a non-empty address without whitespace");
+    if (bind_address.find('\0') != std::string::npos)
+        throw std::invalid_argument(
+            "signaling_bind_address: must not contain a NUL byte");
+    if (port == 0 || port > std::numeric_limits<std::uint16_t>::max())
+        throw std::invalid_argument(
+            "signaling_port: must be between 1 and 65535");
+}
+
 void Config::validate() const {
-    const bool ws_url = signaling_server_url.rfind("ws://", 0) == 0 && signaling_server_url.size() > 5;
-    const bool wss_url = signaling_server_url.rfind("wss://", 0) == 0 && signaling_server_url.size() > 6;
-    if ((!ws_url && !wss_url) || signaling_server_url.find('\0') != std::string::npos ||
-        signaling_server_url.find_first_of(" \t\r\n") != std::string::npos)
-        throw std::invalid_argument("signaling_server_url: must be a non-empty ws:// or wss:// URL");
+    validate_signaling(signaling_bind_address, signaling_port);
 
     if (control_period_us <= 0 || parameters.detection_timeout_us <= 0 ||
         parameters.manual_timeout_us <= 0)
@@ -275,7 +277,8 @@ void Config::validate() const {
 }
 
 void Config::log_info() const {
-    spdlog::info("Tracker signaling: {}", signaling_server_url);
+    spdlog::info("Tracker signaling: bind={}, port={}",
+                 signaling_bind_address, signaling_port);
     spdlog::info("Tracker timing: control_period={} ms, "
                  "detection_timeout={} ms, manual_timeout={} ms",
                  control_period_us / double(kMicrosecondsPerMillisecond),

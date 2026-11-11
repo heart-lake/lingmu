@@ -3,7 +3,6 @@
 
 #include <cmath>
 #include <fstream>
-#include <memory>
 #include <stdexcept>
 
 namespace lingmu::detector {
@@ -11,11 +10,10 @@ namespace {
 
 using Json = common::Json;
 
-std::unique_ptr<const Config> the_config;
+constexpr char kConfigPath[] = "config/edge.json";
 
-}  // namespace
-
-Config Config::load(const std::filesystem::path& path) {
+// 模型路径相对程序的工作目录；加载配置时不打开模型文件。
+Config load_config(const std::filesystem::path& path) {
     std::ifstream input(path);
     if (!input)
         throw std::runtime_error(path.string() + ": cannot open configuration file; run detector from the project root");
@@ -40,19 +38,11 @@ Config Config::load(const std::filesystem::path& path) {
     }
 }
 
-void Config::init(const std::filesystem::path& path) {
-    if (the_config)
-        throw std::logic_error("detector config has already been initialized");
-
-    std::unique_ptr<const Config> loaded =
-        std::make_unique<Config>(Config::load(path));
-    the_config = std::move(loaded);
-}
+}  // namespace
 
 const Config& Config::instance() {
-    if (!the_config)
-        throw std::logic_error("detector config is not initialized");
-    return *the_config;
+    static const Config config = load_config(kConfigPath);
+    return config;
 }
 
 void Config::validate_path(const std::string& value, const char* field) {

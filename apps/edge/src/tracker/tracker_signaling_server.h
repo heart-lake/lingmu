@@ -1,9 +1,8 @@
 #pragma once
 
-#include "signaling_client.h"
+#include "signaling_server.h"
 
 #include <mutex>
-#include <nlohmann/json_fwd.hpp>
 #include <optional>
 #include <string>
 
@@ -12,17 +11,18 @@ namespace lingmu::tracker {
 class PeerConnection;
 
 // tracker 的单次浏览器协商；网络线程保存输入，主线程调用 process() 推进。
-class TrackerSignalingClient final : public common::SignalingClient {
+class TrackerSignalingServer final : public common::SignalingServer {
 public:
-    // peer_connection 必须比客户端存活更久，并由调用 process() 的主线程管理。
-    explicit TrackerSignalingClient(PeerConnection& peer_connection);
-    ~TrackerSignalingClient() override;
+    // peer_connection 必须比服务端存活更久，并由调用 process() 的主线程管理。
+    explicit TrackerSignalingServer(PeerConnection& peer_connection);
+    ~TrackerSignalingServer() override;
 
     void process() override;
 
 private:
-    void handle_payload(const std::string& src, const nlohmann::json& payload) override;
-    void send_offer(const std::string& sdp);
+    void handle_request() override;
+    void handle_offer(const std::string& sdp) override;
+    void handle_answer(const std::string& sdp) override;
 
     PeerConnection& peer_connection_;
     std::mutex mutex_;
