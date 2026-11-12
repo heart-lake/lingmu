@@ -175,7 +175,7 @@ def run(device, motion, watchdog, break_check, speed, duration):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--device", help="覆盖 config/edge.json 中 tracker 的串口节点")
+    parser.add_argument("--device", help="覆盖 config/edge.json 中 controller 的串口节点")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--motion", action="store_true",
                       help="实际驱动两轴正反转，间隔发送零速度；默认 1°/s、每次 1 秒")
@@ -199,7 +199,7 @@ def main():
     try:
         device = args.device
         if device is None:
-            gimbal = json.loads(Path("config/edge.json").read_text())["tracker"]["gimbal"]
+            gimbal = json.loads(Path("config/edge.json").read_text())["controller"]["gimbal"]
             if gimbal["baud_rate"] != 115200:
                 raise ValueError("诊断工具仅支持协议约定的 115200 波特率")
             device = gimbal["device"]

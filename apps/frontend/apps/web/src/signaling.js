@@ -1,7 +1,7 @@
 // 通信模块通过回调通知页面，不直接操作页面元素。
 const signalingPorts = {
   video: 8081,
-  tracker: 8082
+  controller: 8082
 };
 
 export function connectSignaling(role, { onOpen, onMessage, onClose, onError }) {

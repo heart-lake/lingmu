@@ -1,4 +1,4 @@
-// 在视频上方叠加 tracker 转发的检测框；坐标来自检测图像空间。
+// 在视频上方叠加 controller 转发的检测框；坐标来自检测图像空间。
 export function createDetectionOverlay(canvas) {
   const context = canvas.getContext("2d");
 

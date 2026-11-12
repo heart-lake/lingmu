@@ -1,6 +1,7 @@
 import { connectSignaling, sendSignal } from "./signaling.js";
 import { createControlPanel } from "./control.js";
 import { createDetectionOverlay } from "./detection_overlay.js";
+import { createTuningPanel } from "./tuning.js";
 
 const output = document.getElementById("output");
 const startPreview = document.getElementById("start-preview");
@@ -22,20 +23,29 @@ function connection(role, button, state, remoteOffer, localAnswer) {
 
 const connections = {
   video: connection("video", startPreview, connectionState, offer, answer),
-  tracker: connection("tracker", document.getElementById("connect-tracker"),
-    document.getElementById("tracker-connection-state"),
-    document.getElementById("tracker-offer"), document.getElementById("tracker-answer"))
+  controller: connection("controller", document.getElementById("connect-controller"),
+    document.getElementById("controller-connection-state"),
+    document.getElementById("controller-offer"), document.getElementById("controller-answer"))
 };
 
 function sendControlText(text) {
-  const channel = connections.tracker.channel;
-  if (channel && channel.readyState === "open")
+  const channel = connections.controller.channel;
+  if (!channel || channel.readyState !== "open")
+    return false;
+
+  try {
     channel.send(text);
+    return true;
+  } catch (error) {
+    show("发送 control 消息失败：" + error.message);
+    return false;
+  }
 }
 
 const detectionOverlay = createDetectionOverlay(
   document.getElementById("detection-overlay"));
 const controlPanel = createControlPanel({ send: sendControlText });
+const tuningPanel = createTuningPanel({ send: sendControlText });
 
 let pageClosing = false;
 let videoTrack = null;
@@ -185,6 +195,7 @@ function closePeerConnection(connection, state = "closed") {
     connection.channel.onopen = null;
     connection.channel.onclose = null;
     connection.channel.onerror = null;
+    connection.channel.onmessage = null;
     connection.channel.close();
     connection.channel = null;
   }
@@ -194,6 +205,7 @@ function closePeerConnection(connection, state = "closed") {
   else {
     controlState.textContent = "未建立";
     controlPanel.setConnected(false);
+    tuningPanel.setConnected(false);
     detectionOverlay.clear();
   }
 
@@ -273,20 +285,29 @@ function receiveControlChannel(connection, pc, event) {
 
   connection.channel = channel;
   const update = () => {
+    if (connection.pc !== pc || connection.channel !== channel || pageClosing)
+      return;
+
     controlState.textContent = channel.readyState;
-    const open = connection.pc === pc && connection.channel === channel &&
-      channel.readyState === "open";
+    const open = channel.readyState === "open";
     controlPanel.setConnected(open);
+    tuningPanel.setConnected(open);
     if (!open)
       detectionOverlay.clear();
   };
   channel.onopen = update;
   channel.onclose = update;
-  channel.onmessage = (event) => handleControlMessage(String(event.data));
+  channel.onmessage = (event) => {
+    if (connection.pc === pc && connection.channel === channel && !pageClosing)
+      handleControlMessage(String(event.data));
+  };
   channel.onerror = () => {
     if (connection.pc === pc && connection.channel === channel) {
       controlState.textContent = "error";
-      show("tracker control 通道发生错误");
+      controlPanel.setConnected(false);
+      tuningPanel.setConnected(false);
+      detectionOverlay.clear();
+      show("controller control 通道发生错误");
     }
   };
   update();
@@ -307,6 +328,8 @@ function handleControlMessage(text) {
     controlPanel.applyStatus(message);
   else if (message.type === "detection")
     detectionOverlay.draw(message);
+  else if (message.type === "parameters")
+    tuningPanel.applyParameters(message);
   else
     show("收到未知 control 消息类型：" + message.type);
 }

@@ -49,10 +49,11 @@ target_include_directories(lingmu_config_json PUBLIC src/common)
 target_link_libraries(lingmu_config_json PUBLIC nlohmann_json::nlohmann_json)
 target_compile_options(lingmu_config_json PRIVATE -Wall -Wextra -Wpedantic)
 
-add_executable(tracker)
-file(GLOB TRACKER_SOURCES CONFIGURE_DEPENDS "src/tracker/*.cpp")
-target_sources(tracker PRIVATE ${TRACKER_SOURCES})
-target_link_libraries(tracker PRIVATE
+file(GLOB CONTROLLER_SOURCES CONFIGURE_DEPENDS "src/controller/*.cpp")
+list(FILTER CONTROLLER_SOURCES EXCLUDE REGEX "/main\\.cpp$")
+add_library(lingmu_controller STATIC ${CONTROLLER_SOURCES})
+target_include_directories(lingmu_controller PUBLIC src/controller)
+target_link_libraries(lingmu_controller PUBLIC
     lingmu_messages
     CycloneDDS-CXX::ddscxx
     nlohmann_json::nlohmann_json
@@ -60,7 +61,11 @@ target_link_libraries(tracker PRIVATE
     lingmu_config_json
     Threads::Threads
 )
-target_compile_options(tracker PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_options(lingmu_controller PRIVATE -Wall -Wextra -Wpedantic)
+
+add_executable(controller src/controller/main.cpp)
+target_link_libraries(controller PRIVATE lingmu_controller)
+target_compile_options(controller PRIVATE -Wall -Wextra -Wpedantic)
 
 if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/mpp/CMakeLists.txt")
     message(FATAL_ERROR
@@ -140,7 +145,7 @@ target_link_libraries(lingmu_signaling
     PRIVATE spdlog::spdlog
 )
 target_compile_options(lingmu_signaling PRIVATE -Wall -Wextra -Wpedantic)
-target_link_libraries(tracker PRIVATE lingmu_signaling LibDataChannel::LibDataChannel)
+target_link_libraries(lingmu_controller PUBLIC lingmu_signaling LibDataChannel::LibDataChannel)
 
 add_executable(video)
 file(GLOB VIDEO_SOURCES CONFIGURE_DEPENDS "src/video/*.cpp")
@@ -167,53 +172,66 @@ target_compile_options(edge PRIVATE -Wall -Wextra -Wpedantic)
 
 include(CTest)
 if(BUILD_TESTING)
-    add_executable(tracker_config_test
-        tests/tracker_config_test.cpp
-        src/tracker/config.cpp
-        src/tracker/control_math.cpp
-        src/tracker/gimbal.cpp
+    add_executable(controller_config_test
+        tests/controller_config_test.cpp
+        src/controller/config.cpp
+        src/controller/control_math.cpp
+        src/controller/gimbal.cpp
+        src/controller/parameter_protocol.cpp
     )
-    target_include_directories(tracker_config_test PRIVATE src/tracker)
-    target_link_libraries(tracker_config_test PRIVATE
+    target_include_directories(controller_config_test PRIVATE src/controller)
+    target_link_libraries(controller_config_test PRIVATE
         lingmu_messages CycloneDDS-CXX::ddscxx
         lingmu_config_json lingmu_logging Threads::Threads
     )
-    target_compile_options(tracker_config_test PRIVATE -Wall -Wextra -Wpedantic)
-    add_test(NAME tracker_config COMMAND tracker_config_test "${CMAKE_CURRENT_SOURCE_DIR}/config/edge.json")
-    set_tests_properties(tracker_config PROPERTIES TIMEOUT 10)
+    target_compile_options(controller_config_test PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME controller_config COMMAND controller_config_test "${CMAKE_CURRENT_SOURCE_DIR}/config/edge.json")
+    set_tests_properties(controller_config PROPERTIES TIMEOUT 10)
 
-    add_executable(tracker_strategy_test
-        tests/tracker_strategy_test.cpp
-        src/tracker/control_context.cpp
-        src/tracker/control_math.cpp
-        src/tracker/threaded_control_strategy.cpp
-        src/tracker/auto_control_strategy.cpp
-        src/tracker/manual_control_strategy.cpp
+    add_executable(controller_strategy_test
+        tests/controller_strategy_test.cpp
     )
-    target_include_directories(tracker_strategy_test PRIVATE src/tracker)
-    target_link_libraries(tracker_strategy_test PRIVATE
-        lingmu_messages CycloneDDS-CXX::ddscxx lingmu_logging Threads::Threads
-    )
-    target_compile_options(tracker_strategy_test PRIVATE -Wall -Wextra -Wpedantic)
-    add_test(NAME tracker_strategy COMMAND tracker_strategy_test)
-    set_tests_properties(tracker_strategy PROPERTIES TIMEOUT 60)
+    target_link_libraries(controller_strategy_test PRIVATE lingmu_controller util)
+    target_compile_options(controller_strategy_test PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME controller_strategy COMMAND controller_strategy_test)
+    set_tests_properties(controller_strategy PROPERTIES TIMEOUT 60)
 
-    add_executable(tracker_signaling_server_test
-        tests/tracker_signaling_server_test.cpp
-        src/tracker/tracker_signaling_server.cpp
-        src/tracker/peer_connection.cpp
+    add_executable(controller_context_test tests/controller_context_test.cpp)
+    target_link_libraries(controller_context_test PRIVATE lingmu_controller)
+    target_compile_options(controller_context_test PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME controller_context COMMAND controller_context_test)
+    set_tests_properties(controller_context PROPERTIES TIMEOUT 10)
+
+    add_executable(controller_parameters_test tests/controller_parameters_test.cpp)
+    target_link_libraries(controller_parameters_test PRIVATE lingmu_controller)
+    target_compile_options(controller_parameters_test PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME controller_parameters COMMAND controller_parameters_test)
+    set_tests_properties(controller_parameters PROPERTIES TIMEOUT 15)
+
+    add_executable(parameter_protocol_test tests/parameter_protocol_test.cpp)
+    target_link_libraries(parameter_protocol_test PRIVATE lingmu_controller)
+    target_compile_options(parameter_protocol_test PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME parameter_protocol COMMAND parameter_protocol_test)
+    set_tests_properties(parameter_protocol PROPERTIES TIMEOUT 10)
+
+    add_executable(controller_signaling_server_test
+        tests/controller_signaling_server_test.cpp
     )
-    target_include_directories(tracker_signaling_server_test PRIVATE src/tracker)
-    target_link_libraries(tracker_signaling_server_test PRIVATE
-        lingmu_signaling spdlog::spdlog Threads::Threads
+    target_link_libraries(controller_signaling_server_test PRIVATE lingmu_controller)
+    target_compile_options(controller_signaling_server_test PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME controller_signaling_server COMMAND controller_signaling_server_test)
+    set_tests_properties(controller_signaling_server PROPERTIES TIMEOUT 30)
+
+    add_executable(dds_detection_subscriber_test
+        tests/dds_detection_subscriber_test.cpp
     )
-    target_compile_options(tracker_signaling_server_test PRIVATE -Wall -Wextra -Wpedantic)
-    add_test(NAME tracker_signaling_server COMMAND tracker_signaling_server_test)
-    set_tests_properties(tracker_signaling_server PROPERTIES TIMEOUT 30)
+    target_link_libraries(dds_detection_subscriber_test PRIVATE lingmu_controller)
+    target_compile_options(dds_detection_subscriber_test PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME dds_detection_subscriber COMMAND dds_detection_subscriber_test)
+    set_tests_properties(dds_detection_subscriber PROPERTIES TIMEOUT 20)
 
     add_executable(video_signaling_server_test
         tests/video_signaling_server_test.cpp
-        src/video/video_signaling_server.cpp
         src/video/peer_connection.cpp
     )
     target_include_directories(video_signaling_server_test PRIVATE src/video)
@@ -230,9 +248,9 @@ if(BUILD_TESTING)
 
     add_executable(gimbal_serial_test
         tests/gimbal_serial_test.cpp
-        src/tracker/gimbal.cpp
+        src/controller/gimbal.cpp
     )
-    target_include_directories(gimbal_serial_test PRIVATE src/tracker)
+    target_include_directories(gimbal_serial_test PRIVATE src/controller)
     target_link_libraries(gimbal_serial_test PRIVATE lingmu_logging Threads::Threads util)
     target_compile_options(gimbal_serial_test PRIVATE -Wall -Wextra -Wpedantic)
     # 单例在一个进程内只初始化一次，各场景用独立进程隔离配置和生命周期。

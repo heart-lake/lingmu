@@ -1,5 +1,6 @@
 #include "signaling_server.h"
 
+#include <algorithm>
 #include <exception>
 #include <nlohmann/json.hpp>
 #include <rtc/websocket.hpp>
@@ -15,6 +16,7 @@ namespace {
 using Json = nlohmann::json;
 
 constexpr std::size_t kMaxOutboundMessages = 16;
+constexpr std::size_t kMaxPendingTasks = 64;
 
 std::string read_string(const Json& document, const char* name) {
     const auto field = document.find(name);
@@ -35,13 +37,90 @@ std::string read_sdp(const Json& document) {
 SignalingServer::SignalingServer() {}
 
 SignalingServer::~SignalingServer() {
-    shutdown();
+    clear_listeners();
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        shutting_down_ = true;
+    }
+    loop_wake_.notify_all();
+    if (loop_.joinable())
+        loop_.join();
+    sender_wake_.notify_all();
+    if (sender_.joinable())
+        sender_.join();
+
+    std::unique_ptr<rtc::WebSocketServer> server;
+    std::shared_ptr<rtc::WebSocket> socket;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        server = std::move(ws_server_);
+        socket = socket_;
+        socket_.reset();
+    }
+
+    if (server)
+        server->onClient(nullptr);
+    if (socket) {
+        socket->resetCallbacks();
+        try {
+            socket->close();
+        } catch (const std::exception& error) {
+            spdlog::warn("Closing signaling WebSocket failed: {}", error.what());
+        }
+    }
+    if (server) {
+        try {
+            server->stop();
+        } catch (const std::exception& error) {
+            spdlog::warn("Stopping signaling server failed: {}", error.what());
+        }
+    }
+}
+
+void SignalingServer::register_listener(Listener& listener) {
+    std::lock_guard<std::mutex> lock(listener_mutex_);
+    if (std::find(listeners_.begin(), listeners_.end(), &listener) == listeners_.end())
+        listeners_.push_back(&listener);
+}
+
+void SignalingServer::unregister_listener(Listener& listener) {
+    std::lock_guard<std::mutex> lock(listener_mutex_);
+    listeners_.erase(std::remove(listeners_.begin(), listeners_.end(), &listener),
+                     listeners_.end());
+}
+
+void SignalingServer::clear_listeners() {
+    std::lock_guard<std::mutex> lock(listener_mutex_);
+    listeners_.clear();
+}
+
+void SignalingServer::notify_listener(
+    const std::function<void(Listener&)>& callback) {
+    std::lock_guard<std::mutex> lock(listener_mutex_);
+    for (auto* listener : listeners_) {
+        try {
+            callback(*listener);
+        } catch (const std::exception& error) {
+            spdlog::warn("Signaling listener failed: {}", error.what());
+        } catch (...) {
+            spdlog::warn("Signaling listener failed with an unknown exception");
+        }
+    }
 }
 
 void SignalingServer::listen(const std::string& bind_address,
                               std::uint16_t listening_port) {
-    if (ws_server_ || shutting_down_)
-        throw std::logic_error("signaling server is already listening");
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (ws_server_ || shutting_down_)
+            throw std::logic_error("signaling server is already listening");
+    }
+    {
+        std::lock_guard<std::mutex> lock(listener_mutex_);
+        if (listeners_.empty())
+            throw std::logic_error(
+                "register a signaling listener before listen");
+    }
 
     rtc::WebSocketServer::Configuration configuration;
     configuration.bindAddress = bind_address;
@@ -50,8 +129,8 @@ void SignalingServer::listen(const std::string& bind_address,
     try {
         ws_server_ = std::make_unique<rtc::WebSocketServer>(configuration);
     } catch (const std::exception& error) {
-        throw std::runtime_error(std::string("signaling server failed to listen: ") +
-                                 error.what());
+        throw std::runtime_error(
+            std::string("signaling server failed to listen: ") + error.what());
     }
 
     auto on_client = [this](std::shared_ptr<rtc::WebSocket> socket) {
@@ -93,12 +172,10 @@ void SignalingServer::listen(const std::string& bind_address,
                 spdlog::warn("Ignoring binary signaling message; expected JSON text");
                 return;
             }
-            try {
-                handle_message(std::get<std::string>(data));
-            } catch (const std::exception& error) {
-                // 协议和业务事件的异常均不传播到网络库线程。
-                spdlog::warn("Signaling message handling failed: {}", error.what());
-            }
+            // 解析、校验与 Listener 调用全部进入事件循环，保证与其他
+            // 信令任务串行；协议错误由 run_loop 统一记录。
+            auto text = std::get<std::string>(std::move(data));
+            post([this, text = std::move(text)] { dispatch_message(text); });
         };
 
         socket->onClosed(std::move(on_closed));
@@ -108,6 +185,7 @@ void SignalingServer::listen(const std::string& bind_address,
     };
 
     ws_server_->onClient(std::move(on_client));
+    loop_ = std::thread([this] { run_loop(); });
     sender_ = std::thread([this] { run_sender(); });
     spdlog::info("Signaling server listening on {}:{}",
                  bind_address, ws_server_->port());
@@ -124,43 +202,47 @@ bool SignalingServer::has_browser() const {
 }
 
 void SignalingServer::send_offer(const std::string& sdp) {
+    if (sdp.find_first_not_of(" \t\r\n") == std::string::npos) {
+        spdlog::warn("Ignoring an empty signaling offer");
+        return;
+    }
     enqueue_payload(Json{{"type", "offer"}, {"sdp", sdp}}.dump());
 }
 
-void SignalingServer::shutdown() noexcept {
+void SignalingServer::post(Task task) {
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        shutting_down_ = true;
-    }
-    sender_wake_.notify_all();
-    if (sender_.joinable())
-        sender_.join();
-
-    std::unique_ptr<rtc::WebSocketServer> server;
-    std::shared_ptr<rtc::WebSocket> socket;
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        server = std::move(ws_server_);
-        socket = socket_;
-        socket_.reset();
-    }
-
-    if (server)
-        server->onClient(nullptr);
-    if (socket) {
-        socket->resetCallbacks();
-        try {
-            socket->close();
-        } catch (const std::exception& error) {
-            spdlog::warn("Closing signaling WebSocket failed: {}", error.what());
+        if (shutting_down_)
+            return;
+        if (tasks_.size() >= kMaxPendingTasks) {
+            spdlog::warn("Signaling task queue full; dropping the oldest task");
+            tasks_.pop_front();
         }
+        tasks_.push_back(std::move(task));
     }
-    if (server) {
-        try {
-            server->stop();
-        } catch (const std::exception& error) {
-            spdlog::warn("Stopping signaling server failed: {}", error.what());
+    loop_wake_.notify_all();
+}
+
+void SignalingServer::run_loop() {
+    std::unique_lock<std::mutex> lock(mutex_);
+    while (!shutting_down_) {
+        if (tasks_.empty()) {
+            loop_wake_.wait(lock);
+            continue;
         }
+
+        auto task = std::move(tasks_.front());
+        tasks_.pop_front();
+        lock.unlock();
+        try {
+            task();
+        } catch (const std::exception& error) {
+            // 单个任务的协议或业务异常不终止事件循环。
+            spdlog::warn("Signaling task failed: {}", error.what());
+        } catch (...) {
+            spdlog::warn("Signaling task failed with an unknown exception");
+        }
+        lock.lock();
     }
 }
 
@@ -206,22 +288,24 @@ void SignalingServer::run_sender() {
     }
 }
 
-void SignalingServer::handle_message(const std::string& text) {
+void SignalingServer::dispatch_message(const std::string& text) {
     const auto payload = Json::parse(text);
     if (!payload.is_object())
         throw std::invalid_argument("signaling message must be a JSON object");
 
     const auto type = read_string(payload, "type");
     if (type == "request") {
-        handle_request();
+        notify_listener([](Listener& listener) { listener.on_signaling_request(); });
         return;
     }
     if (type == "offer") {
-        handle_offer(read_sdp(payload));
+        const auto sdp = read_sdp(payload);
+        notify_listener([&sdp](Listener& listener) { listener.on_signaling_offer(sdp); });
         return;
     }
     if (type == "answer") {
-        handle_answer(read_sdp(payload));
+        const auto sdp = read_sdp(payload);
+        notify_listener([&sdp](Listener& listener) { listener.on_signaling_answer(sdp); });
         return;
     }
 

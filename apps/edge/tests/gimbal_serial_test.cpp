@@ -26,18 +26,18 @@
 namespace {
 using namespace std::chrono_literals;
 using Clock = std::chrono::steady_clock;
-using Code = lingmu::tracker::GimbalErrorCode;
+using Code = lingmu::controller::GimbalErrorCode;
 using Heart = std::array<std::uint8_t, 7>;
 using Command = std::array<std::uint8_t, 14>;
 
-static_assert(!std::is_constructible_v<lingmu::tracker::Gimbal, const lingmu::tracker::GimbalConfig&>);
-static_assert(!std::is_destructible_v<lingmu::tracker::Gimbal>);
-static_assert(!std::is_copy_constructible_v<lingmu::tracker::Gimbal>);
-static_assert(!std::is_move_constructible_v<lingmu::tracker::Gimbal>);
+static_assert(!std::is_constructible_v<lingmu::controller::Gimbal, const lingmu::controller::GimbalConfig&>);
+static_assert(!std::is_destructible_v<lingmu::controller::Gimbal>);
+static_assert(!std::is_copy_constructible_v<lingmu::controller::Gimbal>);
+static_assert(!std::is_move_constructible_v<lingmu::controller::Gimbal>);
 
 // 每个测试在独立进程获取唯一实例；局部回调依赖销毁前必须回收线程。
 struct Shutdown {
-    lingmu::tracker::Gimbal& gimbal;
+    lingmu::controller::Gimbal& gimbal;
     ~Shutdown() { gimbal.shutdown(); }
 };
 
@@ -94,7 +94,7 @@ struct Serial {
         if (master >= 0) ::close(master);
         if (slave >= 0) ::close(slave);
     }
-    lingmu::tracker::GimbalConfig config() const { return {path, 115200, 150000, 40000}; }
+    lingmu::controller::GimbalConfig config() const { return {path, 115200, 150000, 40000}; }
     void send(const std::uint8_t* data, std::size_t size) {
         require(::write(master, data, size) == static_cast<ssize_t>(size), "send heart");
     }
@@ -148,7 +148,7 @@ void pump_for(Serial& serial, std::chrono::milliseconds duration) {
     until([] { return false; }, &serial, duration);
 }
 
-void connect(Serial& serial, lingmu::tracker::Gimbal& gimbal) {
+void connect(Serial& serial, lingmu::controller::Gimbal& gimbal) {
     require(until([&] { return serial.has(0, 0, 0); }, &serial), "background startup zero");
     serial.heart_state = 2;
     require(until([&] { return gimbal.status().ready; }, &serial), "background receives heart");
@@ -156,8 +156,8 @@ void connect(Serial& serial, lingmu::tracker::Gimbal& gimbal) {
 
 struct Events {
     mutable std::mutex mutex;
-    std::vector<lingmu::tracker::GimbalError> entries;
-    void add(const lingmu::tracker::GimbalError& error) {
+    std::vector<lingmu::controller::GimbalError> entries;
+    void add(const lingmu::controller::GimbalError& error) {
         std::lock_guard<std::mutex> lock(mutex);
         entries.push_back(error);
     }
@@ -172,7 +172,7 @@ struct Events {
 void background_targets() {
     Serial serial;
     Events events;
-    auto& gimbal = lingmu::tracker::Gimbal::instance(serial.config());
+    auto& gimbal = lingmu::controller::Gimbal::instance(serial.config());
     Shutdown shutdown{gimbal};
     gimbal.set_error_callback([&](const auto& error) { events.add(error); });
     require(!gimbal.set_velocity(6, -2), "no target accepted before first heart");
@@ -223,7 +223,7 @@ void background_targets() {
 void errors_and_callbacks() {
     Serial serial;
     Events events;
-    auto& gimbal = lingmu::tracker::Gimbal::instance(serial.config());
+    auto& gimbal = lingmu::controller::Gimbal::instance(serial.config());
     Shutdown shutdown{gimbal};
     require(until([&] { return serial.has(0, 0, 0); }, &serial), "open for error tests");
     // 首个心跳缺失也报超时；后注册回调补发当前异常，回调可重入且允许抛出。
@@ -254,7 +254,7 @@ void errors_and_callbacks() {
         else
             require(gimbal.status().ready && gimbal.set_tilt_velocity(1), "state 3/5 allows fresh recovery command");
         serial.heart_state = 2;
-        require(until([&] { return gimbal.status().heart == lingmu::tracker::GimbalHeartState::Zero; }, &serial),
+        require(until([&] { return gimbal.status().heart == lingmu::controller::GimbalHeartState::Zero; }, &serial),
                 "normal heart recovers");
     }
     require(gimbal.set_velocity(6, -2), "fresh target before heart loss");
@@ -275,7 +275,7 @@ void errors_and_callbacks() {
 
 void framing_states() {
     Serial serial;
-    auto& gimbal = lingmu::tracker::Gimbal::instance(serial.config());
+    auto& gimbal = lingmu::controller::Gimbal::instance(serial.config());
     Shutdown shutdown{gimbal};
     require(until([&] { return serial.has(0, 0, 0); }, &serial), "open for framing tests");
     for (std::size_t i = 0; i < hearts[0].size(); ++i) {
@@ -311,7 +311,7 @@ void reconnect_and_shutdown() {
     } cleanup{path, directory};
     auto config = first->config();
     config.device = path;
-    auto& gimbal = lingmu::tracker::Gimbal::instance(config);
+    auto& gimbal = lingmu::controller::Gimbal::instance(config);
     Shutdown shutdown{gimbal};
     gimbal.set_error_callback([&](const auto& error) { events.add(error); });
     require(until([&] { return events.count(Code::Connection) == 1; }), "missing port reported asynchronously");
@@ -341,7 +341,7 @@ void reconnect_and_shutdown() {
 
 void concurrent_updates() {
     Serial serial;
-    auto& gimbal = lingmu::tracker::Gimbal::instance(serial.config());
+    auto& gimbal = lingmu::controller::Gimbal::instance(serial.config());
     Shutdown shutdown{gimbal};
     connect(serial, gimbal);
     const auto from = serial.commands.size();
@@ -378,20 +378,20 @@ void concurrent_updates() {
 void singleton_lifecycle() {
     Serial serial;
     bool uninitialized = false;
-    try { (void)lingmu::tracker::Gimbal::instance(); }
+    try { (void)lingmu::controller::Gimbal::instance(); }
     catch (const std::logic_error&) { uninitialized = true; }
     require(uninitialized, "access before initialization is rejected");
     bool invalid = false;
-    try { (void)lingmu::tracker::Gimbal::instance(lingmu::tracker::GimbalConfig{}); }
+    try { (void)lingmu::controller::Gimbal::instance(lingmu::controller::GimbalConfig{}); }
     catch (const std::invalid_argument&) { invalid = true; }
     require(invalid, "invalid initial configuration is rejected");
 
-    std::array<lingmu::tracker::Gimbal*, 8> instances{};
+    std::array<lingmu::controller::Gimbal*, 8> instances{};
     std::vector<std::thread> callers;
     for (std::size_t i = 0; i < instances.size(); ++i)
-        callers.emplace_back([&, i] { instances[i] = &lingmu::tracker::Gimbal::instance(serial.config()); });
+        callers.emplace_back([&, i] { instances[i] = &lingmu::controller::Gimbal::instance(serial.config()); });
     for (auto& caller : callers) caller.join();
-    auto& gimbal = lingmu::tracker::Gimbal::instance();
+    auto& gimbal = lingmu::controller::Gimbal::instance();
     Shutdown shutdown{gimbal};
     for (const auto* instance : instances)
         require(instance == &gimbal, "concurrent initialization returns the same object");
@@ -399,7 +399,7 @@ void singleton_lifecycle() {
     auto different = serial.config();
     ++different.baud_rate;
     bool conflict = false;
-    try { (void)lingmu::tracker::Gimbal::instance(different); }
+    try { (void)lingmu::controller::Gimbal::instance(different); }
     catch (const std::logic_error&) { conflict = true; }
     require(conflict && gimbal.status().ready, "configuration conflict preserves active singleton");
 
@@ -424,7 +424,7 @@ void singleton_lifecycle() {
     try { gimbal.set_error_callback([](const auto&) {}); }
     catch (const std::logic_error&) { stopped_registration = true; }
     require(stopped_registration, "shutdown rejects subsequent callback registration");
-    require(&lingmu::tracker::Gimbal::instance(serial.config()) == &gimbal, "shutdown never recreates the singleton");
+    require(&lingmu::controller::Gimbal::instance(serial.config()) == &gimbal, "shutdown never recreates the singleton");
     const auto stopped = serial.commands.size();
     pump_for(serial, 45ms);
     require(serial.commands.size() == stopped, "worker remains stopped after another instance call");
@@ -447,7 +447,7 @@ void static_exit() {
         }
     };
     static ExitCheck check{serial};
-    auto& gimbal = lingmu::tracker::Gimbal::instance(serial.config());
+    auto& gimbal = lingmu::controller::Gimbal::instance(serial.config());
     connect(serial, gimbal);
     const auto motion = serial.commands.size();
     require(gimbal.set_velocity(6, -2), "accept target before static exit");

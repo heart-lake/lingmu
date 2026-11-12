@@ -112,7 +112,8 @@ export function createControlPanel({ send }) {
   }
 
   window.addEventListener("keydown", event => {
-    if (!DIRECTION_KEYS.has(event.key) || event.repeat)
+    if (!DIRECTION_KEYS.has(event.key) || event.repeat ||
+        event.target?.closest?.("input, textarea, select, [contenteditable]:not([contenteditable='false'])"))
       return;
     press(DIRECTION_KEYS.get(event.key));
   });

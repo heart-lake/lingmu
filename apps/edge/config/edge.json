@@ -1,47 +1,48 @@
 {
-  "video": {
-    "device": "/dev/video0",
-    "output": "tmp/camera.h264",
-    "signaling_bind_address": "0.0.0.0",
-    "signaling_port": 8081,
-    "width": 640,
-    "height": 480,
-    "fps": 30,
-    "bitrate": 3000000,
-    "gop": 30,
-    "buffers": 4,
-    "frames": 0,
-    "rotation": 180,
-    "shared_memory_name": "/lingmu_frames",
-    "shared_memory_slots": 4
-  },
-  "detector": {
-    "model": "assets/models/yolov8n_fp.rknn",
-    "target": "person",
-    "confidence_threshold": 0.8,
-    "nms_threshold": 0.45
-  },
-  "tracker": {
-    "signaling_bind_address": "0.0.0.0",
-    "signaling_port": 8082,
+  "controller": {
     "control_period_ms": 20,
     "detection_timeout_ms": 200,
-    "manual_timeout_ms": 100,
     "gimbal": {
-      "device": "/dev/ttyS0",
       "baud_rate": 115200,
+      "device": "/dev/ttyS0",
       "heart_timeout_ms": 300,
       "reconnect_interval_ms": 500
     },
+    "manual_timeout_ms": 100,
     "pan": {
+      "deadzone_pixels": 3.0,
       "kp": 0.4,
-      "deadzone_pixels": 5,
-      "max_speed_deg_s": 60
+      "max_speed_deg_s": 60.0
     },
+    "parameter_version": 3,
+    "signaling_bind_address": "0.0.0.0",
+    "signaling_port": 8082,
     "tilt": {
+      "deadzone_pixels": 3.0,
       "kp": -0.2,
-      "deadzone_pixels": 5,
-      "max_speed_deg_s": 20
+      "max_speed_deg_s": 20.0
     }
+  },
+  "detector": {
+    "confidence_threshold": 0.8,
+    "model": "assets/models/yolov8n_fp.rknn",
+    "nms_threshold": 0.45,
+    "target": "person"
+  },
+  "video": {
+    "bitrate": 3000000,
+    "buffers": 4,
+    "device": "/dev/video0",
+    "fps": 30,
+    "frames": 0,
+    "gop": 30,
+    "height": 480,
+    "output": "tmp/camera.h264",
+    "rotation": 180,
+    "shared_memory_name": "/lingmu_frames",
+    "shared_memory_slots": 4,
+    "signaling_bind_address": "0.0.0.0",
+    "signaling_port": 8081,
+    "width": 640
   }
 }

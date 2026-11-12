@@ -5,7 +5,7 @@
 #include "shared_frame_buffer.h"
 #include "config.h"
 #include "peer_connection.h"
-#include "video_signaling_server.h"
+#include "signaling_listener.h"
 #include "v4l2_capture.h"
 
 #include <atomic>
@@ -36,21 +36,20 @@ void install_stop_handlers() {
         throw std::system_error(errno, std::generic_category(), "sigaction");
 }
 
-// 当前只支持一次浏览器连接；在启动采集前完成协商，避免采集循环同时承担
-// 连接建立和帧处理两种职责。
-bool establish_browser_connection(lingmu::common::SignalingServer& signaling_server,
-                                  lingmu::video::PeerConnection& peer_connection) {
+// 当前只支持一次浏览器连接；在启动采集前等待协商完成，避免采集循环
+// 同时承担连接建立和帧处理两种职责。协商失败不再产生异常出口，
+// 由超时兜底退出等待。
+bool establish_browser_connection(
+    lingmu::video::PeerConnection& peer_connection) {
+    const auto deadline = std::chrono::steady_clock::now() +
+                          std::chrono::seconds(30);
     while (!stop_requested.load()) {
-        try {
-            signaling_server.process();
-        } catch (const std::exception& error) {
-            spdlog::error("Video negotiation failed: {}", error.what());
-            return false;
-        }
-
         if (peer_connection.is_connected())
             return true;
-
+        if (std::chrono::steady_clock::now() >= deadline) {
+            spdlog::error("Video negotiation timed out");
+            return false;
+        }
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
     return false;
@@ -64,8 +63,10 @@ int run() {
     spdlog::info("Configuration loaded from config/edge.json");
     config.log_info();
 
+    lingmu::common::SignalingServer signaling_server;
     lingmu::video::PeerConnection peer_connection;
-    lingmu::video::SignalingServer signaling_server{peer_connection};
+    lingmu::video::SignalingListener signaling_listener{signaling_server,
+                                                      peer_connection};
     signaling_server.listen(config.signaling_bind_address, config.signaling_port);
 
     auto shared_frames = lingmu::common::SharedFrameBuffer::create(config.shared_memory_name,
@@ -94,7 +95,7 @@ int run() {
     camera.prepare_buffers(config.buffers);
     camera.log_buffers();
 
-    if (!establish_browser_connection(signaling_server, peer_connection)) {
+    if (!establish_browser_connection(peer_connection)) {
         spdlog::info("Video stopped before the browser connection was established");
         return 0;
     }

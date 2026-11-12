@@ -51,37 +51,73 @@ FrameHeaders inspect_frame(const std::uint8_t* data, std::size_t size) {
 }  // namespace
 
 PeerConnection::~PeerConnection() {
-    if (video_track_) {
-        video_track_->resetCallbacks();
-        video_track_->setMediaHandler(nullptr);
+    std::shared_ptr<rtc::PeerConnection> peer;
+    std::shared_ptr<rtc::Track> track;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        offer_handler_ = nullptr;
+        peer = std::move(peer_);
+        track = std::move(video_track_);
     }
-    if (!peer_)
+
+    if (track) {
+        track->resetCallbacks();
+        track->setMediaHandler(nullptr);
+    }
+    if (!peer)
         return;
-    // 先解除并等待 ICE 回调，确保回调不会访问已销毁的完成标志或日志。
-    peer_->resetCallbacks();
+
+    // 先解除并等待 ICE 回调，确保回调不会访问已销毁的成员。
+    peer->resetCallbacks();
     try {
-        peer_->close();
+        peer->close();
     } catch (const std::exception& error) {
         spdlog::warn("Closing video PeerConnection failed: {}", error.what());
     }
 }
 
-void PeerConnection::apply_offer() {
+void PeerConnection::start_offer() {
+    std::lock_guard<std::mutex> lock(mutex_);
     if (peer_) {
         spdlog::warn("Ignoring repeated preview request; video PeerConnection already exists");
         return;
     }
 
     rtc::Configuration config;
-    // 当前为局域网直连，不配置外部 STUN/TURN；明确由本流程生成一次 offer。
+    // 当前为局域网直连，不配置外部 STUN/TURN；由会话显式生成一次 offer。
     config.disableAutoNegotiation = true;
     peer_ = std::make_shared<rtc::PeerConnection>(config);
     peer_->onStateChange([this](rtc::PeerConnection::State state) {
-        connected_.store(state == rtc::PeerConnection::State::Connected);
+        const bool connected = state == rtc::PeerConnection::State::Connected;
+        connected_.store(connected);
         std::ostringstream text;
         text << state;
         spdlog::info("Video PeerConnection state: {}", text.str());
     });
+    peer_->onGatheringStateChange(
+        [this](rtc::PeerConnection::GatheringState state) {
+            if (state != rtc::PeerConnection::GatheringState::Complete)
+                return;
+
+            std::function<void(const std::string&)> handler;
+            std::string sdp;
+            {
+                std::lock_guard<std::mutex> handler_lock(mutex_);
+                handler = offer_handler_;
+                if (peer_) {
+                    const auto description = peer_->localDescription();
+                    if (description &&
+                        description->type() == rtc::Description::Type::Offer)
+                        sdp = std::string(*description);
+                }
+            }
+            if (sdp.empty()) {
+                spdlog::error("Video ICE gathering completed without a local offer");
+                return;
+            }
+            if (handler)
+                handler(sdp);
+        });
 
     rtc::Description::Video video("video", rtc::Description::Direction::SendOnly);
     video.addH264Codec(kVideoPayloadType,
@@ -101,24 +137,12 @@ void PeerConnection::apply_offer() {
     video_track_->setMediaHandler(packetizer);
     video_track_->onOpen([flag = keyframe_requested_]() { flag->store(true); });
 
-    peer_->onGatheringStateChange([this](rtc::PeerConnection::GatheringState state) {
-        if (state == rtc::PeerConnection::GatheringState::Complete)
-            gathering_complete_.store(true);
-    });
     peer_->setLocalDescription(rtc::Description::Type::Offer);
     spdlog::info("Video PeerConnection created: H.264 sendonly; gathering ICE candidates");
 }
 
-std::optional<std::string> PeerConnection::take_offer() {
-    if (!gathering_complete_.exchange(false))
-        return std::nullopt;
-    const auto description = peer_->localDescription();
-    if (!description || description->type() != rtc::Description::Type::Offer)
-        throw std::runtime_error("video ICE gathering completed without a local offer");
-    return std::string(*description);
-}
-
 void PeerConnection::apply_answer(const std::string& sdp) {
+    std::lock_guard<std::mutex> lock(mutex_);
     if (!peer_ || !peer_->localDescription())
         throw std::logic_error("cannot apply video answer before creating an offer");
     if (peer_->remoteDescription())
@@ -130,6 +154,14 @@ void PeerConnection::apply_answer(const std::string& sdp) {
     spdlog::info("Video answer applied; waiting for PeerConnection to connect");
 }
 
+void PeerConnection::set_offer_handler(
+    std::function<void(const std::string& sdp)> handler) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (peer_)
+        throw std::logic_error("video handlers must be registered before negotiation");
+    offer_handler_ = std::move(handler);
+}
+
 bool PeerConnection::is_connected() const noexcept {
     return connected_.load();
 }
@@ -138,12 +170,14 @@ bool PeerConnection::take_keyframe_request() {
     if (!keyframe_requested_->exchange(false))
         return false;
 
+    std::lock_guard<std::mutex> lock(mutex_);
     waiting_for_keyframe_ = true;
     return true;
 }
 
 void PeerConnection::send_frame(const std::uint8_t* data, std::size_t size,
-                                    std::int64_t timestamp_us) {
+                                 std::int64_t timestamp_us) {
+    std::lock_guard<std::mutex> lock(mutex_);
     if (!video_track_ || !video_track_->isOpen() || size == 0)
         return;
 
@@ -162,7 +196,8 @@ void PeerConnection::send_frame(const std::uint8_t* data, std::size_t size,
     const auto timestamp = std::chrono::duration<double>(
         static_cast<double>(timestamp_us - *timestamp_origin_us_) / 1000000.0);
     try {
-        video_track_->sendFrame(reinterpret_cast<const std::byte*>(data), size, timestamp);
+        video_track_->sendFrame(reinterpret_cast<const std::byte*>(data), size,
+                                timestamp);
     } catch (const std::exception& error) {
         waiting_for_keyframe_ = true;
         keyframe_requested_->store(true);

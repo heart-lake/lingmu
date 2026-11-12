@@ -35,13 +35,13 @@ int main() {
 
         const auto directory = executable_path().parent_path();
         const std::vector<lingmu::launcher::ChildProcess> processes{
-            // tracker 与 detector 启动后等待输入，video 最后创建共享帧并采集；
+            // controller 与 detector 启动后等待输入，video 最后创建共享帧并采集；
             // 与三终端联调时的启动顺序一致。
-            {"tracker", (directory / "tracker").string()},
+            {"controller", (directory / "controller").string()},
             {"detector", (directory / "detector").string()},
             {"video", (directory / "video").string()},
         };
-        spdlog::info("Edge launcher starting: children=tracker,detector,video");
+        spdlog::info("Edge launcher starting: children=controller,detector,video");
         exit_code = lingmu::launcher::supervise(processes);
     } catch (const std::exception& error) {
         spdlog::error("Edge launcher failed: {}", error.what());
