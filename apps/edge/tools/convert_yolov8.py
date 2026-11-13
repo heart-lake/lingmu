@@ -1,11 +1,14 @@
 # /// script
-# requires-python = "==3.13.*"
+# requires-python = "==3.8.*"
 # dependencies = [
 #     "rknn-toolkit2"
 # ]
 # ///
 
-"""来源 curl -fL -o tools/convert_yolov8.py https://raw.githubusercontent.com/airockchip/rknn_model_zoo/c918ec6579494947e4e3b13816ae427d4270085f/examples/yolov8/python/convert.py"""
+"""
+把 ONNX 模型转换为 RKNN 模型
+来源 curl -fL -o tools/convert_yolov8.py https://raw.githubusercontent.com/airockchip/rknn_model_zoo/c918ec6579494947e4e3b13816ae427d4270085f/examples/yolov8/python/convert.py
+"""
 
 import sys
 from rknn.api import RKNN

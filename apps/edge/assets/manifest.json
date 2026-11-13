@@ -18,7 +18,7 @@
   "rknn": {
     "path": "assets/models/yolov8n_fp.rknn",
     "sha256": "2e228e907ede9b956ed0eeb600ae51875fbb57aaa7753674b410e5d5ca31a87c",
-    "toolkit2_version": "2.3.0",
+    "toolkit2_version": "==2.3.0",
     "target_platform": "rk3588",
     "dtype": "fp",
     "conversion_script": "tools/convert_yolov8.py"
