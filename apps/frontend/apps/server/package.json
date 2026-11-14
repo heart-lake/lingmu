@@ -1,6 +1,6 @@
 {
   "scripts": {
-    "start": "node index.js ../web"
+    "start": "node index.js ../web/dist"
   },
   "type": "module"
 }

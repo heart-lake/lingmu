@@ -1,3 +1,5 @@
+import { reactive } from "vue";
+
 const AXES = ["pan", "tilt"];
 const FIELDS = ["kp", "deadzone_pixels", "max_speed_deg_s"];
 const FIELD_LABELS = {
@@ -42,71 +44,57 @@ function validSnapshot(message) {
   return true;
 }
 
-export function createTuningPanel({ send, root = document, timers = globalThis,
-  timeoutMs = 5000 }) {
-  const version = root.getElementById("parameter-version");
-  const status = root.getElementById("tuning-status");
-  const readButton = root.getElementById("read-parameters");
-  const applyButton = root.getElementById("apply-parameters");
-  const inputs = {};
-  const actual = {};
-  for (const axis of AXES) {
-    inputs[axis] = {};
-    actual[axis] = {};
-    for (const field of FIELDS) {
-      inputs[axis][field] = root.getElementById(`${axis}-${field}`);
-      actual[axis][field] = root.getElementById(`${axis}-${field}-actual`);
+function emptyFields() {
+  return Object.fromEntries(AXES.map(axis => [axis,
+    Object.fromEntries(FIELDS.map(field => [field, ""]))]));
+}
+
+export function createTuningPanel({ send, timers = globalThis, timeoutMs = 5000 }) {
+  const state = reactive({
+    connected: false,
+    busy: false,
+    confirmed: null,
+    draft: emptyFields(),
+    errors: emptyFields(),
+    status: "未连接 controller",
+    get readDisabled() {
+      return !this.connected || this.busy;
+    },
+    get applyDisabled() {
+      return this.readDisabled || this.confirmed === null;
     }
-  }
+  });
 
   const requestPrefix = `tuning.${Date.now().toString(36)}.${Math.random().toString(36).slice(2, 10)}`;
-  let connected = false;
+  let disposed = false;
   let generation = 0;
   let sequence = 0;
-  let confirmed = null;
   let pending = null;
   let allowSnapshot = false;
 
-  function refreshEnabled() {
-    readButton.disabled = !connected || pending !== null;
-    applyButton.disabled = !connected || pending !== null || confirmed === null;
-    for (const axis of AXES)
-      for (const field of FIELDS)
-        inputs[axis][field].disabled = applyButton.disabled;
-  }
-
   function clearConfirmed() {
-    confirmed = null;
-    version.textContent = "未确认";
-    for (const axis of AXES) {
-      for (const field of FIELDS) {
-        inputs[axis][field].value = "";
-        inputs[axis][field].setCustomValidity("");
-        actual[axis][field].textContent = "—";
-      }
-    }
+    state.confirmed = null;
+    state.draft = emptyFields();
+    state.errors = emptyFields();
   }
 
   function finishRequest() {
     if (pending)
       timers.clearTimeout(pending.timer);
     pending = null;
+    state.busy = false;
   }
 
   function confirm(message) {
-    confirmed = message;
-    version.textContent = String(message.version);
-    for (const axis of AXES) {
-      for (const field of FIELDS) {
-        const input = inputs[axis][field];
-        const value = message.parameters[axis][field];
-        input.min = String(message.limits[field].min);
-        input.max = String(message.limits[field].max);
-        input.value = String(value);
-        input.setCustomValidity("");
-        actual[axis][field].textContent = String(value);
-      }
-    }
+    state.confirmed = {
+      version: message.version,
+      parameters: Object.fromEntries(AXES.map(axis => [axis, { ...message.parameters[axis] }])),
+      limits: Object.fromEntries(FIELDS.map(field => [field, { ...message.limits[field] }]))
+    };
+    for (const axis of AXES)
+      for (const field of FIELDS)
+        state.draft[axis][field] = String(message.parameters[axis][field]);
+    state.errors = emptyFields();
   }
 
   function synchronize(request, reason) {
@@ -114,8 +102,7 @@ export function createTuningPanel({ send, root = document, timers = globalThis,
     allowSnapshot = false;
     clearConfirmed();
     if (request.recovery) {
-      status.textContent = `${reason}，当前参数未知，请点击“读取当前参数”重试`;
-      refreshEnabled();
+      state.status = `${reason}，当前参数未知，请点击“读取当前参数”重试`;
       return;
     }
 
@@ -124,7 +111,7 @@ export function createTuningPanel({ send, root = document, timers = globalThis,
   }
 
   function startRequest(type, body, text, recovery = false, notice = "") {
-    if (!connected || pending)
+    if (disposed || !state.connected || pending)
       return;
 
     const request = {
@@ -132,8 +119,8 @@ export function createTuningPanel({ send, root = document, timers = globalThis,
       type, recovery, notice, timer: null
     };
     pending = request;
-    status.textContent = text;
-    refreshEnabled();
+    state.busy = true;
+    state.status = text;
     request.timer = timers.setTimeout(() => {
       if (pending === request)
         synchronize(request, type === "set_parameters" ? "应用确认超时" : "读取超时");
@@ -151,8 +138,7 @@ export function createTuningPanel({ send, root = document, timers = globalThis,
       finishRequest();
       allowSnapshot = false;
       clearConfirmed();
-      status.textContent = "发送失败，请检查连接后重新读取当前参数";
-      refreshEnabled();
+      state.status = "发送失败，请检查连接后重新读取当前参数";
     }
   }
 
@@ -162,17 +148,17 @@ export function createTuningPanel({ send, root = document, timers = globalThis,
 
   function readForm() {
     const parameters = { pan: {}, tilt: {} };
+    state.errors = emptyFields();
     for (const axis of AXES) {
       for (const field of FIELDS) {
-        const input = inputs[axis][field];
-        const value = input.valueAsNumber;
-        const limit = confirmed.limits[field];
-        if (input.value.trim() === "" || !Number.isFinite(value) ||
+        const draft = state.draft[axis][field];
+        const value = Number(draft);
+        const limit = state.confirmed.limits[field];
+        if (draft.trim() === "" || !Number.isFinite(value) ||
             value < limit.min || value > limit.max) {
           const message = `${axis} ${FIELD_LABELS[field]} 必须填写 ${limit.min} 到 ${limit.max} 之间的数值`;
-          input.setCustomValidity(message);
-          input.reportValidity();
-          status.textContent = message;
+          state.errors[axis][field] = message;
+          state.status = message;
           return null;
         }
 
@@ -184,7 +170,7 @@ export function createTuningPanel({ send, root = document, timers = globalThis,
   }
 
   function applyParameters(message) {
-    if (!connected || !isObject(message) || message.type !== "parameters" || !pending)
+    if (disposed || !state.connected || !isObject(message) || message.type !== "parameters" || !pending)
       return false;
 
     const automatic = message.request_id === null && allowSnapshot &&
@@ -194,7 +180,7 @@ export function createTuningPanel({ send, root = document, timers = globalThis,
 
     const request = pending;
     if (!validSnapshot(message) || (automatic && !message.ok) ||
-        (confirmed && message.version < confirmed.version)) {
+        (state.confirmed && message.version < state.confirmed.version)) {
       synchronize(request, "参数回复无效");
       return false;
     }
@@ -211,55 +197,58 @@ export function createTuningPanel({ send, root = document, timers = globalThis,
         return true;
       }
 
-      status.textContent = `${reason}；显示当前有效参数`;
+      state.status = `${reason}；显示当前有效参数`;
     } else if (request.notice)
-      status.textContent = `${request.notice}（版本 ${message.version}）`;
+      state.status = `${request.notice}（版本 ${message.version}）`;
     else if (request.type === "set_parameters")
-      status.textContent = `已应用并保存（版本 ${message.version}）`;
+      state.status = `已应用并保存（版本 ${message.version}）`;
     else
-      status.textContent = `已读取当前参数（版本 ${message.version}）`;
+      state.status = `已读取当前参数（版本 ${message.version}）`;
 
-    refreshEnabled();
     return true;
   }
 
   function setConnected(value) {
-    if (connected === value)
+    if (disposed || state.connected === value)
       return;
 
-    connected = value;
+    state.connected = value;
     generation++;
     finishRequest();
     clearConfirmed();
     allowSnapshot = value;
-    status.textContent = value ? "正在读取当前参数…" : "未连接 controller";
-    refreshEnabled();
+    state.status = value ? "正在读取当前参数…" : "未连接 controller";
     if (value)
       requestParameters();
   }
 
-  readButton.addEventListener("click", () => requestParameters());
-  applyButton.addEventListener("click", () => {
-    if (!connected || pending || !confirmed)
+  function submitParameters() {
+    if (disposed || state.applyDisabled)
       return;
 
     const parameters = readForm();
     if (parameters)
-      startRequest("set_parameters", { version: confirmed.version, parameters },
+      startRequest("set_parameters", { version: state.confirmed.version, parameters },
         "等待板端应用并保存，请勿重复提交…");
-  });
-  for (const axis of AXES) {
-    for (const field of FIELDS) {
-      inputs[axis][field].addEventListener("input", () => {
-        inputs[axis][field].setCustomValidity("");
-        if (connected && confirmed && !pending)
-          status.textContent = "参数尚未应用";
-      });
-    }
   }
 
-  clearConfirmed();
-  status.textContent = "未连接 controller";
-  refreshEnabled();
-  return { applyParameters, setConnected };
+  function editParameter(axis, field, value) {
+    if (disposed || state.applyDisabled || !AXES.includes(axis) || !FIELDS.includes(field))
+      return;
+
+    state.draft[axis][field] = String(value);
+    state.errors[axis][field] = "";
+    state.status = "参数尚未应用";
+  }
+
+  function dispose() {
+    if (disposed)
+      return;
+
+    setConnected(false);
+    disposed = true;
+  }
+
+  return { state, requestParameters, submitParameters, editParameter,
+    applyParameters, setConnected, dispose };
 }
