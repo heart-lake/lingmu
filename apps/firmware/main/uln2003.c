@@ -1,6 +1,6 @@
 /**
  * @file uln2003.c
- * @brief ULN2003 双相全步换相、输出关闭和软件步数记录。
+ * @brief ULN2003 策略调用、GPIO 输出和软件步数记录。
  */
 #include "uln2003.h"
 
@@ -8,16 +8,6 @@
 #include <stddef.h>
 
 #include "esp_attr.h"
-
-/**
- * @brief 双相全步相位表，低四位依次控制 A、B、C、D 四相。
- * @details 正序为 AB → BC → CD → DA，每拍给相邻两组线圈通电，逆序用于反转。
- *          相位表放在内部数据内存，供 Flash 缓存关闭期间的中断访问。
- * @see https://www.ti.com/lit/an/slva767a/slva767a.pdf 第 4.2 节。
- */
-static const DRAM_ATTR uint8_t full_step_phases[4] = {
-    0x3, 0x6, 0xc, 0x9,
-};
 
 /**
  * @brief 尝试将所有输出置低，并清除通电相位标记。
@@ -61,9 +51,12 @@ static esp_err_t IRAM_ATTR apply_phase(uln2003_motor_t *motor, uint8_t mask)
     return ESP_OK;
 }
 
-esp_err_t uln2003_init(uln2003_motor_t *motor, const gpio_num_t inputs[4])
+esp_err_t uln2003_init(uln2003_motor_t *motor, const gpio_num_t inputs[4],
+                       const uln2003_drive_strategy_t *strategy)
 {
-    if (motor == NULL || inputs == NULL)
+    if (motor == NULL || inputs == NULL || strategy == NULL ||
+        strategy->next_phase == NULL || strategy->phase_mask == NULL ||
+        strategy->steps_per_full_step == 0)
         return ESP_ERR_INVALID_ARG;
     if (motor->initialized)
         return ESP_ERR_INVALID_STATE;
@@ -80,6 +73,7 @@ esp_err_t uln2003_init(uln2003_motor_t *motor, const gpio_num_t inputs[4])
 
     const uln2003_motor_t configured = {
         .inputs = {inputs[0], inputs[1], inputs[2], inputs[3]},
+        .strategy = strategy,
     };
     *motor = configured;
     /** 先将输出寄存器预置为低电平，再启用 GPIO 输出。 */
@@ -103,7 +97,7 @@ esp_err_t IRAM_ATTR uln2003_hold(uln2003_motor_t *motor)
 {
     if (motor == NULL || !motor->initialized)
         return ESP_ERR_INVALID_STATE;
-    return apply_phase(motor, full_step_phases[motor->phase]);
+    return apply_phase(motor, motor->strategy->phase_mask(motor->phase));
 }
 
 esp_err_t IRAM_ATTR uln2003_step(uln2003_motor_t *motor, int direction)
@@ -112,15 +106,15 @@ esp_err_t IRAM_ATTR uln2003_step(uln2003_motor_t *motor, int direction)
         return ESP_ERR_INVALID_ARG;
     if (motor == NULL || !motor->initialized || !motor->phase_active)
         return ESP_ERR_INVALID_STATE;
-    if ((direction > 0 && motor->commanded_full_steps == INT64_MAX) ||
-        (direction < 0 && motor->commanded_full_steps == INT64_MIN))
+    if ((direction > 0 && motor->commanded_steps == INT64_MAX) ||
+        (direction < 0 && motor->commanded_steps == INT64_MIN))
         return ESP_ERR_INVALID_STATE;
 
-    const uint8_t next_phase = (uint8_t)((motor->phase + direction + 4) % 4);
-    const esp_err_t error = apply_phase(motor, full_step_phases[next_phase]);
+    const uint8_t next_phase = motor->strategy->next_phase(motor->phase, direction);
+    const esp_err_t error = apply_phase(motor, motor->strategy->phase_mask(next_phase));
     if (error == ESP_OK) {
         motor->phase = next_phase;
-        motor->commanded_full_steps += direction;
+        motor->commanded_steps += direction;
     }
     return error;
 }

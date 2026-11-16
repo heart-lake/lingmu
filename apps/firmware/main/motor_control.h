@@ -14,11 +14,15 @@
 /**
  * @brief 云台每圈全步数；按 28BYJ48 双相全步、标称 64:1 内置减速及输出轴直连取理论值。
  * @note 两轴分别保留校正入口；未经过实际齿比、外部传动和机械误差标定。
+ *       此值作为机械换算基准，半步策略自动乘二，即默认每圈 4096 半步。
  */
 #define MOTOR_PAN_FULL_STEPS_PER_REV 2048
 #define MOTOR_TILT_FULL_STEPS_PER_REV 2048
 
-/** @brief 保留原测试步频上限，不表示机械负载下已验证的最大速度。 */
+/**
+ * @brief 以全步为基准保留原角速度上限，半步策略对应最多 1000 半步/秒。
+ * @note 不表示机械负载下已验证的最大速度。
+ */
 #define MOTOR_MAX_FULL_STEPS_PER_SECOND 500
 
 /** @brief 按各轴每圈步数向下取整得到最大输入角速度，单位千分之一度/秒。 */
@@ -29,7 +33,7 @@
 
 /**
  * @brief 配置固定接线和定时器，上电保持两轴输出关闭，等待命令。
- * @return ESP_OK 或 GPIO、GPTimer 初始化错误；失败后禁止重试初始化。
+ * @return ESP_OK 或步频配置、GPIO、GPTimer 初始化错误；失败后禁止重试初始化。
  */
 esp_err_t motor_control_init(void);
 

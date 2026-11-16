@@ -17,6 +17,9 @@
 _Static_assert(MOTOR_PAN_FULL_STEPS_PER_REV > 0 && MOTOR_TILT_FULL_STEPS_PER_REV > 0,
                "Full steps per revolution must be positive");
 
+/** @brief 两轴共用的驱动策略；初始化注入后固定，速度换算使用同一策略的步数倍率。 */
+static const uln2003_drive_strategy_t *const drive_strategy = &uln2003_half_step_strategy;
+
 /** @brief 每轴状态由定时器中断独占。 */
 typedef struct {
     uln2003_motor_t motor;
@@ -28,7 +31,7 @@ typedef struct {
 static DRAM_ATTR axis_context_t axes[2];
 static DRAM_ATTR portMUX_TYPE command_lock = portMUX_INITIALIZER_UNLOCKED;
 /** @brief 以下共享字段全部受 command_lock 保护。 */
-static DRAM_ATTR int target_rates_milli[2]; ///< 千分之一全步/秒，保留低速换算精度。
+static DRAM_ATTR int target_rates_milli[2]; ///< 千分之一策略步/秒，保留低速换算精度。
 static DRAM_ATTR int64_t deadline_us;
 static DRAM_ATTR esp_err_t motion_error;
 static DRAM_ATTR serial_heart_state_t heart_state = SERIAL_HEART_WAITING;
@@ -64,7 +67,7 @@ static esp_err_t IRAM_ATTR tick_axis(axis_context_t *axis, int rate_milli, int64
         return ESP_OK;
     const unsigned rate = rate_milli > 0 ? (unsigned)rate_milli : (unsigned)-rate_milli;
     axis->fraction += rate * MOTOR_TICK_US;
-    /** 千分之一全步/秒 × 微秒，累积到 10^9 才输出一个完整全步。 */
+    /** 千分之一策略步/秒 × 微秒，累积到 10^9 才输出一个策略步。 */
     if (axis->fraction < 1000000000U)
         return ESP_OK;
     axis->fraction -= 1000000000U;
@@ -99,10 +102,11 @@ static bool IRAM_ATTR on_motor_alarm(gptimer_handle_t timer,
     return false;
 }
 
-/** @brief 任务上下文换算为千分之一全步/秒，取最近整数，半值远离零。 */
+/** @brief 按所选策略换算为千分之一步/秒，取最近整数，半值远离零。 */
 static int angular_speed_to_rate(int32_t speed_mdeg_s, unsigned full_steps_per_rev)
 {
-    const int64_t numerator = (int64_t)speed_mdeg_s * full_steps_per_rev;
+    const int64_t numerator = (int64_t)speed_mdeg_s * full_steps_per_rev *
+                              drive_strategy->steps_per_full_step;
     return numerator >= 0 ? (int)((numerator + 180) / 360)
                           : -(int)((-numerator + 180) / 360);
 }
@@ -152,12 +156,17 @@ void motor_control_receive_error(void)
 
 esp_err_t motor_control_init(void)
 {
+    /** 每次中断最多输出一个策略步，拒绝超过调度能力的步频。 */
+    if ((uint64_t)MOTOR_MAX_FULL_STEPS_PER_SECOND * drive_strategy->steps_per_full_step *
+        MOTOR_TICK_US > 1000000U)
+        return ESP_ERR_INVALID_ARG;
+
     static const gpio_num_t pins[2][4] = {
         {GPIO_NUM_0, GPIO_NUM_1, GPIO_NUM_3, GPIO_NUM_4},
         {GPIO_NUM_5, GPIO_NUM_6, GPIO_NUM_7, GPIO_NUM_10},
     };
     for (size_t axis = 0; axis < 2; ++axis) {
-        const esp_err_t error = uln2003_init(&axes[axis].motor, pins[axis]);
+        const esp_err_t error = uln2003_init(&axes[axis].motor, pins[axis], drive_strategy);
         if (error != ESP_OK) {
             for (size_t previous = 0; previous < axis; ++previous)
                 (void)uln2003_release(&axes[previous].motor);
