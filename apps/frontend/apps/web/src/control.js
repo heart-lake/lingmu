@@ -1,6 +1,7 @@
 import { reactive } from "vue";
 
 export const MANUAL_SPEED_DEG_S = 20;
+export const MANUAL_MAX_SPEED_DEG_S = 90;
 
 const MANUAL_REFRESH_MS = 50;
 const DIRECTIONS = new Set(["up", "down", "left", "right"]);
@@ -22,6 +23,9 @@ export function createControlPanel({ send, timers = globalThis }) {
     controlRate: 0,
     detectionsReceived: 0,
     detectionsAccepted: 0,
+    joystickX: 0,
+    joystickY: 0,
+    joystickActive: false,
     get padEnabled() {
       return this.connected && this.mode === "MANUAL";
     }
@@ -41,6 +45,9 @@ export function createControlPanel({ send, timers = globalThis }) {
   function clearInput() {
     stopRefresh();
     pressed.clear();
+    state.joystickX = 0;
+    state.joystickY = 0;
+    state.joystickActive = false;
   }
 
   function sendManual() {
@@ -50,8 +57,8 @@ export function createControlPanel({ send, timers = globalThis }) {
     const speed = direction => pressed.has(direction) ? MANUAL_SPEED_DEG_S : 0;
     send(JSON.stringify({
       type: "manual",
-      pan_deg_s: speed("right") - speed("left"),
-      tilt_deg_s: speed("up") - speed("down")
+      pan_deg_s: state.joystickActive ? state.joystickX * MANUAL_MAX_SPEED_DEG_S : speed("right") - speed("left"),
+      tilt_deg_s: state.joystickActive ? state.joystickY * MANUAL_MAX_SPEED_DEG_S : speed("up") - speed("down")
     }));
   }
 
@@ -59,12 +66,38 @@ export function createControlPanel({ send, timers = globalThis }) {
     stopRefresh();
     sendManual();
     // 按住期间周期重发，满足板端 manual_timeout 的输入时效要求。
-    if (pressed.size && state.padEnabled && !disposed)
+    if ((pressed.size || state.joystickActive) && state.padEnabled && !disposed)
       refreshTimer = timers.setInterval(sendManual, MANUAL_REFRESH_MS);
   }
 
+  function setJoystick(x, y) {
+    if (!state.padEnabled || disposed || !Number.isFinite(x) || !Number.isFinite(y))
+      return;
+
+    const scale = Math.max(1, Math.abs(x), Math.abs(y));
+    const scaledX = x / scale;
+    const scaledY = y / scale;
+    const length = Math.max(1, Math.hypot(scaledX, scaledY));
+    const nextX = scaledX / length;
+    const nextY = scaledY / length;
+    if (state.joystickActive && state.joystickX === nextX && state.joystickY === nextY)
+      return;
+
+    pressed.clear();
+    state.joystickX = nextX;
+    state.joystickY = nextY;
+    state.joystickActive = true;
+    manualInputChanged();
+  }
+
+  function releaseJoystick() {
+    if (state.joystickActive)
+      releaseAll();
+  }
+
   function press(direction) {
-    if (!state.padEnabled || disposed || !DIRECTIONS.has(direction) || pressed.has(direction))
+    if (!state.padEnabled || disposed || state.joystickActive ||
+        !DIRECTIONS.has(direction) || pressed.has(direction))
       return;
 
     pressed.add(direction);
@@ -79,10 +112,10 @@ export function createControlPanel({ send, timers = globalThis }) {
   }
 
   function releaseAll() {
-    if (!pressed.size)
+    if (!pressed.size && !state.joystickActive)
       return;
 
-    pressed.clear();
+    clearInput();
     manualInputChanged();
   }
 
@@ -192,5 +225,5 @@ export function createControlPanel({ send, timers = globalThis }) {
   }
 
   return { state, applyStatus, setConnected, mount, dispose,
-    press, release, releaseAll, requestMode, stop };
+    press, release, releaseAll, setJoystick, releaseJoystick, requestMode, stop };
 }

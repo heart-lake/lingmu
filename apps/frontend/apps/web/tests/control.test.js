@@ -184,3 +184,195 @@ test("dispose sends zero while connected and removes timers and listeners exactl
   assert.equal(sent.length, count);
   assert.equal(listeners.size, 0);
 });
+
+test("joystick components scale linearly with displacement up to 90 degrees per second", () => {
+  const { panel, sent, connect } = fixture();
+  connect();
+  for (const [x, y, pan, tilt] of [
+    [0.25, 0, 22.5, 0], [0.5, 0, 45, 0], [1, 0, 90, 0],
+    [-1, 0, -90, 0], [0, 1, 0, 90], [0, -1, 0, -90],
+    [0.5, -0.25, 45, -22.5], [-0.5, 0.25, -45, 22.5]
+  ]) {
+    panel.setJoystick(x, y);
+    assert.deepEqual(sent.at(-1), { type: "manual", pan_deg_s: pan, tilt_deg_s: tilt });
+    assert.equal(panel.state.joystickX, x);
+    assert.equal(panel.state.joystickY, y);
+    assert.equal(panel.state.joystickActive, true);
+  }
+  panel.dispose();
+});
+
+test("joystick supports every direction and clamps outside the circle without changing direction", () => {
+  const { panel, sent, connect } = fixture();
+  connect();
+  for (let degrees = 0; degrees < 360; degrees += 15) {
+    const angle = degrees * Math.PI / 180;
+    for (const radius of [0.4, 1, 3]) {
+      panel.setJoystick(Math.cos(angle) * radius, Math.sin(angle) * radius);
+      const command = sent.at(-1);
+      const speed = Math.min(radius, 1) * 90;
+      assert.ok(Math.abs(command.pan_deg_s - Math.cos(angle) * speed) < 1e-10);
+      assert.ok(Math.abs(command.tilt_deg_s - Math.sin(angle) * speed) < 1e-10);
+      assert.ok(Math.abs(command.pan_deg_s) <= 90);
+      assert.ok(Math.abs(command.tilt_deg_s) <= 90);
+    }
+  }
+  panel.setJoystick(Number.MAX_VALUE, -Number.MAX_VALUE);
+  assert.ok(Math.abs(sent.at(-1).pan_deg_s - 90 / Math.SQRT2) < 1e-10);
+  assert.ok(Math.abs(sent.at(-1).tilt_deg_s + 90 / Math.SQRT2) < 1e-10);
+  panel.dispose();
+});
+
+test("held joystick refreshes at 50 ms and returning to center or releasing stops motion", () => {
+  const { panel, sent, scheduled, connect } = fixture();
+  connect();
+  panel.setJoystick(0.5, -0.25);
+  const command = { type: "manual", pan_deg_s: 45, tilt_deg_s: -22.5 };
+  assert.deepEqual(sent.at(-1), command);
+  assert.equal(scheduled.size, 1);
+  scheduled.values().next().value();
+  assert.deepEqual(sent.at(-1), command);
+  const count = sent.length;
+  panel.setJoystick(0.5, -0.25);
+  assert.equal(sent.length, count);
+  assert.equal(scheduled.size, 1);
+
+  panel.setJoystick(0, 0);
+  assert.deepEqual(sent.at(-1), zero);
+  assert.equal(panel.state.joystickActive, true);
+  scheduled.values().next().value();
+  assert.deepEqual(sent.at(-1), zero);
+  panel.setJoystick(0, 1);
+  panel.releaseJoystick();
+  assert.deepEqual(sent.at(-1), zero);
+  assert.equal(panel.state.joystickActive, false);
+  assert.equal(panel.state.joystickX, 0);
+  assert.equal(panel.state.joystickY, 0);
+  assert.equal(scheduled.size, 0);
+  const releasedCount = sent.length;
+  panel.releaseJoystick();
+  assert.equal(sent.length, releasedCount);
+  panel.dispose();
+});
+
+test("joystick owns input during a drag and never resumes previously held keyboard directions", () => {
+  const { panel, sent, scheduled, connect } = fixture();
+  connect();
+  panel.press("right");
+  panel.setJoystick(-0.5, 0.25);
+  const command = { type: "manual", pan_deg_s: -45, tilt_deg_s: 22.5 };
+  assert.deepEqual(sent.at(-1), command);
+  const count = sent.length;
+  panel.press("up");
+  panel.release("right");
+  panel.release("up");
+  assert.equal(sent.length, count);
+  scheduled.values().next().value();
+  assert.deepEqual(sent.at(-1), command);
+  panel.releaseJoystick();
+  assert.deepEqual(sent.at(-1), zero);
+  assert.equal(scheduled.size, 0);
+  panel.press("left");
+  assert.deepEqual(sent.at(-1), { type: "manual", pan_deg_s: -20, tilt_deg_s: 0 });
+  panel.dispose();
+});
+
+test("periodic manual status does not replace the held joystick command with board velocity", () => {
+  const { panel, sent, scheduled, connect } = fixture();
+  connect();
+  panel.setJoystick(0.5, 0.25);
+  panel.applyStatus({ mode: "MANUAL", pan_deg_s: 10, tilt_deg_s: 5 });
+  assert.equal(panel.state.panVelocity, 10);
+  assert.equal(panel.state.tiltVelocity, 5);
+  assert.equal(panel.state.joystickActive, true);
+  assert.equal(panel.state.joystickX, 0.5);
+  assert.equal(panel.state.joystickY, 0.25);
+  assert.equal(scheduled.size, 1);
+  scheduled.values().next().value();
+  assert.deepEqual(sent.at(-1), { type: "manual", pan_deg_s: 45, tilt_deg_s: 22.5 });
+  panel.dispose();
+});
+
+test("joystick ignores invalid input and cannot start while disabled or disposed", () => {
+  const { panel, sent, scheduled, connect } = fixture();
+  panel.setJoystick(1, 0);
+  assert.equal(panel.state.joystickActive, false);
+  assert.equal(sent.length, 0);
+  panel.setConnected(true);
+  panel.setJoystick(1, 0);
+  assert.equal(sent.length, 0);
+  connect();
+  panel.setJoystick(0.5, 0);
+  const count = sent.length;
+  for (const value of [NaN, Infinity, -Infinity, undefined, null, "0.5"])
+    for (const [x, y] of [[value, 0], [0, value]])
+      panel.setJoystick(x, y);
+  assert.equal(sent.length, count);
+  assert.equal(panel.state.joystickX, 0.5);
+  assert.equal(panel.state.joystickY, 0);
+  assert.equal(scheduled.size, 1);
+
+  panel.applyStatus({ mode: "AUTO" });
+  panel.setJoystick(1, 0);
+  assert.equal(sent.length, count);
+  assert.equal(panel.state.joystickActive, false);
+  panel.dispose();
+  panel.setJoystick(1, 0);
+  assert.equal(sent.length, count);
+  assert.equal(scheduled.size, 0);
+});
+
+for (const action of ["blur", "stop", "mode-request", "mode-feedback", "stop-feedback", "disconnect", "dispose"])
+  test(`${action} clears joystick state and prevents held movement from resuming`, () => {
+    const { panel, sent, scheduled, listeners, connect } = fixture();
+    connect();
+    panel.setJoystick(0.5, 0.25);
+    const count = sent.length;
+    const oldRefresh = scheduled.values().next().value;
+    switch (action) {
+      case "blur":
+        listeners.get("blur")();
+        break;
+      case "stop":
+        panel.stop();
+        break;
+      case "mode-request":
+        panel.requestMode("auto");
+        break;
+      case "mode-feedback":
+        panel.applyStatus({ mode: "AUTO" });
+        break;
+      case "stop-feedback":
+        panel.applyStatus({ mode: "MANUAL", stop_active: true });
+        break;
+      case "disconnect":
+        panel.setConnected(false);
+        break;
+      case "dispose":
+        panel.dispose();
+        break;
+    }
+    assert.equal(panel.state.joystickActive, false);
+    assert.equal(panel.state.joystickX, 0);
+    assert.equal(panel.state.joystickY, 0);
+    assert.equal(scheduled.size, 0);
+    if (["blur", "stop", "mode-request", "dispose"].includes(action))
+      assert.deepEqual(sent[count], zero);
+    else
+      assert.equal(sent.length, count);
+    if (action === "stop")
+      assert.deepEqual(sent.at(-1), { type: "stop" });
+    if (action === "mode-request")
+      assert.deepEqual(sent.at(-1), { type: "mode", mode: "auto" });
+
+    const clearedCount = sent.length;
+    panel.setConnected(true);
+    panel.applyStatus({ mode: "MANUAL" });
+    assert.equal(sent.length, clearedCount);
+    oldRefresh();
+    assert.ok(sent.length === clearedCount || sent.length === clearedCount + 1);
+    if (sent.length > clearedCount)
+      assert.deepEqual(sent.at(-1), zero);
+    assert.equal(scheduled.size, 0);
+    panel.dispose();
+  });
