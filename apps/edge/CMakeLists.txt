@@ -147,6 +147,11 @@ target_link_libraries(lingmu_signaling
 target_compile_options(lingmu_signaling PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(lingmu_controller PUBLIC lingmu_signaling LibDataChannel::LibDataChannel)
 
+add_library(lingmu_time_sync STATIC src/common/time_sync_channel.cpp)
+target_include_directories(lingmu_time_sync PUBLIC src/common)
+target_link_libraries(lingmu_time_sync PUBLIC LibDataChannel::LibDataChannel)
+target_compile_options(lingmu_time_sync PRIVATE -Wall -Wextra -Wpedantic)
+
 add_executable(video)
 file(GLOB VIDEO_SOURCES CONFIGURE_DEPENDS "src/video/*.cpp")
 target_sources(video PRIVATE ${VIDEO_SOURCES})
@@ -156,6 +161,7 @@ target_link_libraries(video PRIVATE
     nlohmann_json::nlohmann_json
     lingmu_config_json
     lingmu_signaling
+    lingmu_time_sync
     rockchip_mpp
     rga_unit
     shared_frame_buffer
@@ -237,6 +243,7 @@ if(BUILD_TESTING)
     target_include_directories(video_signaling_server_test PRIVATE src/video)
     target_link_libraries(video_signaling_server_test PRIVATE
         lingmu_signaling
+        lingmu_time_sync
         nlohmann_json::nlohmann_json
         LibDataChannel::LibDataChannel
         spdlog::spdlog

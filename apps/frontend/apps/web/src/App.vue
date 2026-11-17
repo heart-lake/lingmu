@@ -2,12 +2,13 @@
 import { onBeforeUnmount, onMounted, ref } from "vue";
 import ControlPanel from "./components/ControlPanel.vue";
 import TuningPanel from "./components/TuningPanel.vue";
+import LatencyChart from "./components/LatencyChart.vue";
 import { createConsoleSession } from "./session.js";
 
 const video = ref(null);
 const canvas = ref(null);
 const session = createConsoleSession();
-const { state, controlPanel, tuningPanel } = session;
+const { state, controlPanel, tuningPanel, clockSync, videoLatency } = session;
 
 onMounted(() => session.mount(video.value, canvas.value));
 onBeforeUnmount(() => session.dispose());
@@ -19,10 +20,18 @@ onBeforeUnmount(() => session.dispose());
   <p>WebRTC 连接状态：<span id="connection-state">{{ state.video.status }}</span></p>
   <p>画面状态：<span id="video-state">{{ state.videoState }}</span></p>
   <p>画面统计：<span id="video-stats">{{ state.videoStats }}</span></p>
+  <p>校时状态：<span id="clock-sync-state">{{ clockSync.state.status }}</span>
+    <span v-if="clockSync.state.valid">
+      ，估计偏移 {{ clockSync.state.offsetMs.toFixed(3) }} ms，
+      采样 RTT {{ clockSync.state.roundTripMs.toFixed(3) }} ms
+    </span>
+  </p>
   <div class="video-frame">
     <video id="video" ref="video" controls autoplay playsinline muted width="640" height="480"></video>
     <canvas id="detection-overlay" ref="canvas" width="640" height="480"></canvas>
   </div>
+
+  <LatencyChart :state="videoLatency.state" />
 
   <section class="control-panel">
     <h2>云台控制</h2>

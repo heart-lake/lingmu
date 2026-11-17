@@ -1,7 +1,9 @@
 #include "peer_connection.h"
+#include "time_sync_channel.h"
 
 #include <chrono>
 #include <exception>
+#include <rtc/datachannel.hpp>
 #include <rtc/h264rtppacketizer.hpp>
 #include <rtc/peerconnection.hpp>
 #include <rtc/plihandler.hpp>
@@ -18,6 +20,12 @@ namespace {
 constexpr std::uint8_t kVideoPayloadType = 96;
 constexpr std::uint32_t kVideoSsrc = 1;
 constexpr char kVideoCname[] = "lingmu-video";
+
+void write_big_endian(rtc::binary& bytes, std::size_t offset,
+                      std::uint64_t value, std::size_t count) {
+    for (std::size_t i = 0; i < count; ++i)
+        bytes[offset + i] = std::byte((value >> ((count - i - 1) * 8)) & 0xff);
+}
 
 struct FrameHeaders {
     bool idr = false;
@@ -50,16 +58,31 @@ FrameHeaders inspect_frame(const std::uint8_t* data, std::size_t size) {
 
 }  // namespace
 
+PeerConnection::PeerConnection() = default;
+
 PeerConnection::~PeerConnection() {
     std::shared_ptr<rtc::PeerConnection> peer;
     std::shared_ptr<rtc::Track> track;
+    std::unique_ptr<common::TimeSyncChannel> time_sync;
+    std::shared_ptr<rtc::DataChannel> video_timing;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         offer_handler_ = nullptr;
         peer = std::move(peer_);
         track = std::move(video_track_);
+        time_sync = std::move(time_sync_channel_);
+        video_timing = std::move(video_timing_channel_);
     }
 
+    time_sync.reset();
+    if (video_timing) {
+        video_timing->resetCallbacks();
+        try {
+            video_timing->close();
+        } catch (const std::exception& error) {
+            spdlog::warn("Closing video_timing channel failed: {}", error.what());
+        }
+    }
     if (track) {
         track->resetCallbacks();
         track->setMediaHandler(nullptr);
@@ -127,6 +150,7 @@ void PeerConnection::start_offer() {
     video_track_ = peer_->addTrack(video);
     auto rtp_config = std::make_shared<rtc::RtpPacketizationConfig>(
         kVideoSsrc, kVideoCname, kVideoPayloadType, rtc::H264RtpPacketizer::ClockRate);
+    rtp_start_timestamp_ = rtp_config->startTimestamp;
     auto packetizer = std::make_shared<rtc::H264RtpPacketizer>(
         rtc::NalUnit::Separator::StartSequence, rtp_config);
     packetizer->addToChain(std::make_shared<rtc::RtcpSrReporter>(rtp_config));
@@ -137,8 +161,10 @@ void PeerConnection::start_offer() {
     video_track_->setMediaHandler(packetizer);
     video_track_->onOpen([flag = keyframe_requested_]() { flag->store(true); });
 
+    time_sync_channel_ = std::make_unique<common::TimeSyncChannel>(*peer_);
+    video_timing_channel_ = peer_->createDataChannel("video_timing");
     peer_->setLocalDescription(rtc::Description::Type::Offer);
-    spdlog::info("Video PeerConnection created: H.264 sendonly; gathering ICE candidates");
+    spdlog::info("Video PeerConnection created: H.264 sendonly, time_sync and video_timing; gathering ICE candidates");
 }
 
 void PeerConnection::apply_answer(const std::string& sdp) {
@@ -167,10 +193,17 @@ bool PeerConnection::is_connected() const noexcept {
 }
 
 bool PeerConnection::take_keyframe_request() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!time_sync_channel_ || !time_sync_channel_->is_complete())
+        return false;
+
+    if (!startup_keyframe_requested_) {
+        startup_keyframe_requested_ = true;
+        keyframe_requested_->store(true);
+    }
     if (!keyframe_requested_->exchange(false))
         return false;
 
-    std::lock_guard<std::mutex> lock(mutex_);
     waiting_for_keyframe_ = true;
     return true;
 }
@@ -178,7 +211,8 @@ bool PeerConnection::take_keyframe_request() {
 void PeerConnection::send_frame(const std::uint8_t* data, std::size_t size,
                                  std::int64_t timestamp_us) {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (!video_track_ || !video_track_->isOpen() || size == 0)
+    if (!connected_.load() || !time_sync_channel_ || !time_sync_channel_->is_complete() ||
+        !video_track_ || !video_track_->isOpen() || size == 0)
         return;
 
     const auto headers = inspect_frame(data, size);
@@ -192,6 +226,26 @@ void PeerConnection::send_frame(const std::uint8_t* data, std::size_t size,
     }
     if (!timestamp_origin_us_)
         timestamp_origin_us_ = timestamp_us;
+
+    if (!video_timing_sent_ && video_timing_channel_ && video_timing_channel_->isOpen()) {
+        // 固定 24 字节大端：版本、类型、保留 u16、SSRC u32、采集原点 us u64、
+        // RTP 随机起始值 u32、时钟频率 u32。可靠有序传输，同一连接只提交一次。
+        rtc::binary anchor(24, std::byte{0});
+        anchor[0] = std::byte{1};
+        anchor[1] = std::byte{1};
+        write_big_endian(anchor, 4, kVideoSsrc, 4);
+        write_big_endian(anchor, 8, static_cast<std::uint64_t>(*timestamp_origin_us_), 8);
+        write_big_endian(anchor, 16, rtp_start_timestamp_, 4);
+        write_big_endian(anchor, 20, rtc::H264RtpPacketizer::ClockRate, 4);
+        try {
+            // send 返回 false 表示已进入发送队列，同样不能重复提交。
+            video_timing_channel_->send(anchor);
+            video_timing_sent_ = true;
+        } catch (const std::exception& error) {
+            spdlog::warn("Video timing anchor send failed; retrying on a later frame: {}",
+                         error.what());
+        }
+    }
 
     const auto timestamp = std::chrono::duration<double>(
         static_cast<double>(timestamp_us - *timestamp_origin_us_) / 1000000.0);

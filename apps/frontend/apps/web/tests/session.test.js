@@ -87,6 +87,11 @@ function fixture(t, { remoteDescription, iceState = "complete" } = {}) {
         listener(event);
     }
   };
+  target.document = {
+    visibilityState: "visible",
+    addEventListener: target.addEventListener,
+    removeEventListener: target.removeEventListener
+  };
   const frames = new Map();
   let frameSequence = 0;
   const video = {
@@ -127,11 +132,11 @@ function fixture(t, { remoteDescription, iceState = "complete" } = {}) {
 
 function channel(label = "control") {
   return {
-    label, readyState: "open", sent: [], sendFailed: false,
+    label, readyState: "open", bufferedAmount: 0, sent: [], sendFailed: false,
     send(text) {
       if (this.sendFailed)
         throw new Error("closed during send");
-      this.sent.push(JSON.parse(text));
+      this.sent.push(typeof text === "string" ? JSON.parse(text) : text);
     },
     close() {
       this.readyState = "closed";
@@ -265,6 +270,129 @@ test("disposing during asynchronous negotiation never sends an answer or revives
   assert.equal(session.state.output, output);
 });
 
+test("video alone owns time_sync and a startup interruption closes it without restarting", async t => {
+  const { session, connect, target } = fixture(t);
+  const { pc } = await connect("video");
+  assert.equal(typeof pc.ontrack, "function");
+  const sync = channel("time_sync");
+  pc.ondatachannel({ channel: sync });
+  assert.equal(sync.binaryType, "arraybuffer");
+  assert.equal(session.clockSync.state.connected, true);
+  assert.equal(sync.sent[0].byteLength, 8);
+  assert.equal(session.controlPanel.state.connected, false);
+  for (const label of ["time_sync", "control", "unexpected"]) {
+    const rejected = channel(label);
+    pc.ondatachannel({ channel: rejected });
+    assert.equal(rejected.readyState, "closed");
+  }
+
+  const controller = await connect("controller");
+  controller.pc.connectionState = "failed";
+  controller.pc.onconnectionstatechange();
+  assert.equal(session.clockSync.state.connected, true);
+
+  const staleMessage = sync.onmessage;
+  const staleOpen = sync.onopen;
+  const staleStateChange = pc.onconnectionstatechange;
+  pc.connectionState = "disconnected";
+  pc.onconnectionstatechange();
+  assert.equal(pc.connectionState, "closed");
+  assert.equal(session.state.video.status, "failed");
+  assert.equal(session.clockSync.state.phase, "failed");
+  assert.equal(session.clockSync.toEdgeTime(performance.now()), null);
+  target.document.visibilityState = "hidden";
+  target.emit("visibilitychange");
+  pc.connectionState = "connected";
+  staleStateChange();
+  assert.equal(sync.sent.length, 1);
+  target.document.visibilityState = "visible";
+  target.emit("visibilitychange");
+  assert.equal(sync.onmessage, null);
+  assert.equal(sync.readyState, "closed");
+  assert.equal(session.clockSync.state.connected, false);
+  staleOpen();
+  staleMessage({ data: new ArrayBuffer(24) });
+  assert.equal(session.clockSync.state.valid, false);
+  assert.equal(sync.sent.length, 1);
+});
+
+function startupClock(t) {
+  const origin = 1700000000000;
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: origin });
+  t.mock.method(performance, "now", () => Date.now() - origin + 1000);
+}
+
+function answerStartupSamples(t, sync) {
+  for (let i = 0; i < 20; ++i) {
+    const request = sync.sent.at(-1);
+    assert.equal(new DataView(request).getUint8(1), 1);
+    const t2 = performance.now() + 5005;
+    t.mock.timers.tick(10);
+    const response = new ArrayBuffer(24);
+    new Uint8Array(response).set(new Uint8Array(request));
+    const view = new DataView(response);
+    view.setUint8(1, 2);
+    view.setBigUint64(8, BigInt(t2 * 1000));
+    view.setBigUint64(16, BigInt(t2 * 1000));
+    sync.onmessage({ data: response });
+    t.mock.timers.tick(40);
+  }
+  assert.equal(sync.sent.length, 21);
+  assert.equal(new DataView(sync.sent.at(-1)).getUint8(1), 3);
+}
+
+test("successful startup preserves its offset and sends nothing after visibility or transport recovery", async t => {
+  startupClock(t);
+  const { session, connect, target } = fixture(t);
+  const { pc } = await connect("video");
+  const sync = channel("time_sync");
+  pc.ondatachannel({ channel: sync });
+  answerStartupSamples(t, sync);
+  assert.equal(session.clockSync.state.phase, "confirming");
+  assert.equal(session.clockSync.state.valid, false);
+  const ack = sync.sent.at(-1).slice(0);
+  new DataView(ack).setUint8(1, 4);
+  sync.onmessage({ data: ack });
+  assert.equal(session.clockSync.state.phase, "complete");
+  assert.equal(session.clockSync.state.offsetMs, 5000);
+  target.document.visibilityState = "hidden";
+  target.emit("visibilitychange");
+  pc.connectionState = "disconnected";
+  pc.onconnectionstatechange();
+  t.mock.timers.tick(120000);
+  pc.connectionState = "connected";
+  pc.onconnectionstatechange();
+  target.document.visibilityState = "visible";
+  target.emit("visibilitychange");
+  t.mock.timers.tick(120000);
+  assert.equal(session.clockSync.toEdgeTime(performance.now()), performance.now() + 5000);
+  assert.equal(sync.sent.length, 21);
+  assert.equal(pc.connectionState, "connected");
+});
+
+test("missing startup acknowledgement closes the video connection and ignores a late acknowledgement", async t => {
+  startupClock(t);
+  const { session, connect } = fixture(t);
+  const { pc } = await connect("video");
+  const sync = channel("time_sync");
+  pc.ondatachannel({ channel: sync });
+  answerStartupSamples(t, sync);
+  const lateMessage = sync.onmessage;
+  const ack = sync.sent.at(-1).slice(0);
+  new DataView(ack).setUint8(1, 4);
+  for (let i = 0; i < 10; ++i)
+    t.mock.timers.tick(200);
+  assert.equal(session.clockSync.state.phase, "failed");
+  assert.match(session.clockSync.state.status, /确认超时/);
+  assert.equal(pc.connectionState, "closed");
+  assert.equal(session.state.video.status, "failed");
+  assert.equal(sync.sent.length, 30);
+  lateMessage({ data: ack });
+  t.mock.timers.tick(120000);
+  assert.equal(session.clockSync.state.valid, false);
+  assert.equal(sync.sent.length, 30);
+});
+
 test("disposing cancels pending ICE gathering without waiting for its timeout", async t => {
   const { session, sockets } = fixture(t, { iceState: "gathering" });
   session.connect("video");
@@ -276,4 +404,126 @@ test("disposing cancels pending ICE gathering without waiting for its timeout", 
   await pending;
   assert.deepEqual(socket.sent, [{ type: "request" }]);
   assert.equal(session.state.video.status, "closed");
+});
+
+function videoAnchor(captureUs, start = 0xffffff00) {
+  const message = new ArrayBuffer(24);
+  const view = new DataView(message);
+  view.setUint8(0, 1);
+  view.setUint8(1, 1);
+  view.setUint32(4, 1);
+  view.setBigUint64(8, BigInt(captureUs));
+  view.setUint32(16, start);
+  view.setUint32(20, 90000);
+  return message;
+}
+
+test("video timing received before the track maps displayed RTP and survives temporary interruptions", async t => {
+  startupClock(t);
+  const { session, connect, frames, video, target } = fixture(t);
+  const { pc } = await connect("video");
+  const sync = channel("time_sync");
+  pc.ondatachannel({ channel: sync });
+  answerStartupSamples(t, sync);
+  const ack = sync.sent.at(-1).slice(0);
+  new DataView(ack).setUint8(1, 4);
+  sync.onmessage({ data: ack });
+
+  const timing = channel("video_timing");
+  pc.ondatachannel({ channel: timing });
+  assert.equal(timing.binaryType, "arraybuffer");
+  const anchor = videoAnchor((performance.now() + 5000 - 100) * 1000);
+  timing.onmessage({ data: anchor });
+  const duplicate = channel("video_timing");
+  pc.ondatachannel({ channel: duplicate });
+  assert.equal(duplicate.readyState, "closed");
+  const track = { kind: "video" };
+  pc.ontrack({ track, streams: [{}] });
+  assert.equal(session.videoLatency.state.anchorReady, true);
+
+  function frame(deltaTicks) {
+    const [id, callback] = frames.entries().next().value;
+    frames.delete(id);
+    callback(performance.now(), {
+      presentedFrames: 2, rtpTimestamp: (0xffffff00 + deltaTicks) >>> 0,
+      expectedDisplayTime: performance.now() + 10
+    });
+  }
+
+  frame(4500);
+  assert.equal(session.videoLatency.state.latestMs, 60);
+  assert.equal(session.videoLatency.state.points[0].value, 60);
+  timing.readyState = "closed";
+  timing.onclose();
+  assert.equal(session.videoLatency.state.anchorReady, true);
+  assert.equal(session.videoLatency.state.latestMs, 60);
+
+  video.paused = true;
+  video.onpause();
+  assert.equal(session.videoLatency.state.latestMs, null);
+  assert.ok(session.videoLatency.state.points.some(point => point.value === null));
+  frame(4500);
+  assert.equal(session.videoLatency.state.latestMs, null);
+  video.paused = false;
+  target.document.visibilityState = "hidden";
+  target.emit("visibilitychange");
+  frame(4500);
+  assert.equal(session.videoLatency.state.latestMs, null);
+  target.document.visibilityState = "visible";
+  target.emit("visibilitychange");
+  pc.connectionState = "disconnected";
+  pc.onconnectionstatechange();
+  assert.equal(session.videoLatency.state.latestMs, null);
+  t.mock.timers.tick(100);
+  pc.connectionState = "connected";
+  pc.onconnectionstatechange();
+  frame(13500);
+  assert.equal(session.videoLatency.state.latestMs, 60);
+  assert.equal(sync.sent.length, 21);
+
+  t.mock.timers.tick(1250);
+  assert.equal(session.videoLatency.state.latestMs, null);
+  track.onended();
+  t.mock.timers.tick(31000);
+  assert.equal(session.videoLatency.state.points.length, 0);
+  const staleMessage = timing.onmessage;
+  session.dispose();
+  assert.equal(timing.onmessage, null);
+  assert.equal(timing.readyState, "closed");
+  assert.equal(session.videoLatency.state.points.length, 0);
+  assert.equal(session.videoLatency.state.anchorReady, false);
+  staleMessage({ data: anchor });
+  assert.equal(session.videoLatency.state.anchorReady, false);
+});
+
+test("a browser without frame callbacks keeps preview and reports latency unavailable", async t => {
+  const { session, connect, video } = fixture(t);
+  video.requestVideoFrameCallback = undefined;
+  video.getVideoPlaybackQuality = () => ({ totalVideoFrames: 10 });
+  const { pc } = await connect("video");
+  const stream = {};
+  pc.ontrack({ track: { kind: "video" }, streams: [stream] });
+  assert.equal(video.srcObject, stream);
+  assert.equal(session.videoLatency.state.latestMs, null);
+  assert.match(session.videoLatency.state.status, /不支持/);
+  const timing = channel("video_timing");
+  pc.ondatachannel({ channel: timing });
+  timing.onmessage({ data: videoAnchor(1000000) });
+  assert.match(session.videoLatency.state.status, /不支持/);
+});
+
+test("a different video source cannot reuse the fixed timeline of the same connection", async t => {
+  const { session, connect, video } = fixture(t);
+  const { pc } = await connect("video");
+  const timing = channel("video_timing");
+  pc.ondatachannel({ channel: timing });
+  timing.onmessage({ data: videoAnchor(1000000) });
+  const track = { kind: "video" };
+  pc.ontrack({ track, streams: [{}] });
+  track.onended();
+  pc.ontrack({ track: { kind: "video" }, streams: [{}] });
+  assert.equal(pc.connectionState, "closed");
+  assert.equal(video.srcObject, null);
+  assert.equal(session.videoLatency.state.anchorReady, false);
+  assert.match(session.state.videoState, /视频源已变化/);
 });
