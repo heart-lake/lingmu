@@ -21,8 +21,8 @@ using nlohmann::json;
 static_assert(!std::is_default_constructible_v<Config>);
 static_assert(!std::is_copy_constructible_v<Config>);
 static_assert(!std::is_move_constructible_v<Config>);
-static_assert(std::is_same_v<decltype(VideoSettings::step), std::uint32_t>);
-static_assert(std::is_same_v<decltype(DetectorSettings::step), std::uint32_t>);
+static_assert(std::is_same_v<decltype(VideoSettings::max_behind_frames), std::uint32_t>);
+static_assert(std::is_same_v<decltype(DetectorSettings::max_behind_frames), std::uint32_t>);
 
 int main(int argc, char** argv) {
     assert(argc == 2);
@@ -37,33 +37,40 @@ int main(int argc, char** argv) {
         json document;
         std::ifstream(source) >> document;
         document["preserved"] = "unknown data";
-        document["video"]["step"] = 3;
-        document["detector"]["step"] = 7;
+        document["video"]["max_behind_frames"] = 12;
         std::filesystem::current_path(temporary);
 
-        const auto maximum_step = std::numeric_limits<std::uint32_t>::max();
-        const std::array<json, 3> invalid_steps{
-            -1, 0.5, std::uint64_t(maximum_step) + 1};
+        const auto check_invalid_lag = [](const json& invalid, const char* section) {
+            std::ofstream("config/edge.json") << invalid.dump();
+            bool rejected = false;
+            try {
+                (void)Config::instance();
+            } catch (const std::invalid_argument& error) {
+                rejected = true;
+                assert(std::string(error.what()).find(std::string(section) + ".max_behind_frames") !=
+                       std::string::npos);
+            }
+            assert(rejected);
+        };
+        const auto maximum_lag = std::numeric_limits<std::uint32_t>::max();
+        const std::array<json, 3> invalid_lags{
+            -1, 0.5, std::uint64_t(maximum_lag) + 1};
         for (const auto* section : {"video", "detector"}) {
-            for (const auto& value : invalid_steps) {
-                auto invalid = document;
-                invalid[section]["step"] = value;
-                std::ofstream("config/edge.json") << invalid.dump();
-                bool rejected = false;
-                try {
-                    (void)Config::instance();
-                } catch (const std::invalid_argument& error) {
-                    rejected = true;
-                    assert(std::string(error.what()).find(std::string(section) + ".step") !=
-                           std::string::npos);
-                }
-                assert(rejected);
+            auto invalid = document;
+            invalid[section].erase("max_behind_frames");
+            check_invalid_lag(invalid, section);
+            for (const auto& value : invalid_lags) {
+                invalid[section]["max_behind_frames"] = value;
+                check_invalid_lag(invalid, section);
             }
         }
 
+        document["detector"].erase("max_behind_frames");
+        document["detector"]["step"] = 7;
         std::ofstream("config/edge.json") << document.dump(2);
         auto& config = Config::instance();
-        assert(config.video().step == 3 && config.detector().step == 7);
+        assert(config.video().max_behind_frames == 12);
+        assert(config.detector().max_behind_frames == 5);
         std::array<std::future<Config*>, 8> readers;
         for (auto& reader : readers)
             reader = std::async(std::launch::async, [] { return &Config::instance(); });
@@ -78,7 +85,8 @@ int main(int argc, char** argv) {
         config.update_parameters(next);
         assert(config.parameter_version() == version + 1);
         assert(config.control_parameters().pan_control.kp == 1.25);
-        assert(config.video().step == 3 && config.detector().step == 7);
+        assert(config.video().max_behind_frames == 12);
+        assert(config.detector().max_behind_frames == 5);
         json saved;
         std::ifstream("config/edge.json") >> saved;
         assert(saved["controller"]["parameter_version"] == version + 1);
@@ -109,7 +117,7 @@ int main(int argc, char** argv) {
         assert(config.control_parameters().pan_control.kp == 1.25);
         std::filesystem::current_path(original);
         std::filesystem::remove_all(temporary);
-        std::cout << "Unique config, independent step values and validation, parameter persistence "
+        std::cout << "Unique config, lag thresholds and legacy fallback, parameter persistence "
                      "and failure rollback verified\n";
     } catch (...) {
         std::filesystem::current_path(original);

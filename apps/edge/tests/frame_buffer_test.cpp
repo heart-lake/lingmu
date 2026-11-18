@@ -215,6 +215,36 @@ void readers_have_independent_fifo_progress() {
     assert(frames.size() == 0);
 }
 
+void readers_skip_half_of_their_published_backlog_above_threshold() {
+    FrameBuffer frames(8, 4);
+    for (std::uint64_t id = 1; id <= 20; ++id)
+        assert(publish_frame(frames, id));
+    assert(stage_frame(frames, 21));
+
+    const auto* encoded = frames.read(FrameConsumer::Encoder, 15);
+    assert(encoded);
+    check_frame(*encoded, 11);
+    assert(frames.increment_encoder_read());
+    const auto* inferred = frames.read(FrameConsumer::Detector, 20);
+    assert(inferred);
+    check_frame(*inferred, 1);
+    assert(frames.increment_detector_read());
+
+    assert(frames.increment_write());
+    assert(publish_frame(frames, 22));
+    inferred = frames.read(FrameConsumer::Detector, 5);
+    assert(inferred);
+    check_frame(*inferred, 12); // 21 published frames behind, skip 10.
+    assert(frames.increment_detector_read());
+
+    encoded = frames.read(FrameConsumer::Encoder, 15);
+    assert(encoded);
+    check_frame(*encoded, 12);
+    assert(frames.increment_encoder_read());
+    frames.close();
+    assert(!frames.read(FrameConsumer::Detector, 5));
+}
+
 void physical_slots_wrap_without_corrupting_metadata() {
     FrameBuffer frames(8, 4);
     std::array<const std::uint8_t*, FrameBuffer::capacity> pointers{};
@@ -479,6 +509,40 @@ void tail_retraction_races_safely_with_acquiring_a_read_pointer() {
     }
 }
 
+void tail_retraction_races_safely_with_skipping_backlog() {
+    constexpr std::uint64_t backlog = 20;
+    for (unsigned iteration = 0; iteration < 64; ++iteration) {
+        FrameBuffer frames(8, 4);
+        for (std::uint64_t id = 1; id <= backlog; ++id)
+            assert(publish_frame(frames, id));
+        std::atomic_bool start{false};
+        std::promise<void> retraction_complete;
+        const auto retracted = retraction_complete.get_future().share();
+        auto detector = std::async(std::launch::async, [&] {
+            while (!start.load(std::memory_order_acquire))
+                std::this_thread::yield();
+            const auto* frame = frames.read(FrameConsumer::Detector, 5);
+            if (!frame)
+                return std::uint64_t{0};
+            const auto id = frame->metadata.frame_id;
+            retracted.wait();
+            check_frame(*frame, id);
+            assert(frames.increment_detector_read());
+            return id;
+        });
+
+        start.store(true, std::memory_order_release);
+        auto retained = backlog;
+        while (frames.decrement_write())
+            --retained;
+        if (retained == 0)
+            frames.close();
+        retraction_complete.set_value();
+        const auto id = finish_before_deadline(detector);
+        assert(retained == 0 ? id == 0 : id > 0 && id <= retained);
+    }
+}
+
 void overwrite_races_safely_with_rewinding_to_the_same_slot() {
     for (unsigned iteration = 0; iteration < 64; ++iteration) {
         FrameBuffer frames(8, 4);
@@ -650,12 +714,14 @@ int main() {
     both_readers_must_finish_before_reuse();
     explicit_completion_guards_reader_progress();
     readers_have_independent_fifo_progress();
+    readers_skip_half_of_their_published_backlog_above_threshold();
     physical_slots_wrap_without_corrupting_metadata();
     publish_wakes_both_empty_readers();
     close_wakes_waiters_and_preserves_active_reads();
     write_cursor_retracts_only_unconsumed_tail_frames();
     read_cursors_revisit_history_but_not_active_or_overwritten_slots();
     tail_retraction_races_safely_with_acquiring_a_read_pointer();
+    tail_retraction_races_safely_with_skipping_backlog();
     overwrite_races_safely_with_rewinding_to_the_same_slot();
     close_races_with_publish_without_stranding_readers();
     concurrent_broadcast_preserves_every_successful_publication();

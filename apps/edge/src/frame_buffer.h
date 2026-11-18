@@ -32,7 +32,7 @@ struct FrameSlot {
 };
 
 // 单生产者、两个固定消费者，各自只能由一个线程操作；每个消费者最多持有一帧。
-// 固定300个预分配YUYV槽位，满时丢弃新帧，两个消费者独立按序读取。
+// 固定300个预分配YUYV槽位，满时丢弃新帧，两个消费者独立读取。
 class FrameBuffer {
 public:
     static constexpr std::size_t capacity = 300;
@@ -43,11 +43,12 @@ public:
     bool write(std::uint64_t frame_id, std::int64_t capture_timestamp_us,
                const std::uint8_t* pixels, std::size_t size);
     bool increment_write();
-    // 撤回末帧。关闭、写入待提交、任何读游标已越过末帧或正在读末帧时返回false。
+    // 撤回末帧。关闭、写入待提交、任何读者在选择跳读位置或已读到末帧时返回false。
     bool decrement_write();
 
     // 空时阻塞，关闭返回nullptr；指针有效至对应读游标加一。
-    const Frame* read(FrameConsumer consumer);
+    // 已发布的积压超过阈值时，先跳过积压的一半（向下取整）。
+    const Frame* read(FrameConsumer consumer, std::uint32_t max_behind_frames = capacity);
     bool increment_encoder_read();
     bool increment_detector_read();
     // 回退一帧。读取中、历史已被覆盖、同槽写入中或关闭时返回false。

@@ -25,7 +25,7 @@ void run_inference(FrameBuffer& frames, DetectionBuffer& detection_buffer, Runti
                    static_cast<int>(input_attribute.dims[1]));
     image.log_info();
     spdlog::info("Waiting for in-process frames; press Ctrl+C to stop.");
-    const auto* frame = frames.read(FrameConsumer::Detector);
+    const auto* frame = frames.read(FrameConsumer::Detector, config.max_behind_frames);
     if (!frame) {
         spdlog::info("Detection complete: processed=0");
         return;
@@ -36,14 +36,8 @@ void run_inference(FrameBuffer& frames, DetectionBuffer& detection_buffer, Runti
     rga.prepare_rgb(image.data(), image.width(), image.height());
     rga.log_info();
     std::uint64_t processed = 0;
-    std::uint32_t frames_to_skip = 0;
-    for (; frame && !runtime.stopping(); frame = frames.read(FrameConsumer::Detector)) {
-        if (frames_to_skip > 0) {
-            frames.increment_detector_read();
-            --frames_to_skip;
-            continue;
-        }
-
+    for (; frame && !runtime.stopping();
+         frame = frames.read(FrameConsumer::Detector, config.max_behind_frames)) {
         const auto metadata = frame->metadata;
         rga.copy_frame(frame->data);
         frames.increment_detector_read();
@@ -63,7 +57,6 @@ void run_inference(FrameBuffer& frames, DetectionBuffer& detection_buffer, Runti
         detection_buffer.publish(result);
         ++processed;
         detections.log_debug(metadata.frame_id);
-        frames_to_skip = config.step;
     }
     spdlog::info("Detection complete: processed={}", processed);
 }

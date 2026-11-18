@@ -24,6 +24,7 @@ static constexpr std::uint32_t kRetreat = std::uint32_t{1} << 29;
 static constexpr std::uint32_t kAccess = std::uint32_t{1} << 30;
 static constexpr std::uint32_t kPosition = kRetreat - 1;
 static constexpr std::uint32_t kClosed = std::uint32_t{1} << 31;
+static constexpr std::uint32_t kSelecting = std::uint32_t{1} << 31; // 仅用于读游标。
 // 模数是槽位数的整数倍，避免游标回绕时物理槽位不连续。
 static constexpr std::uint32_t kCursorModulus = kRetreat / FrameBuffer::capacity * FrameBuffer::capacity;
 static_assert(kCursorModulus > FrameBuffer::capacity);
@@ -133,7 +134,8 @@ bool FrameBuffer::decrement_write() {
     const auto tail = previous_cursor(position);
     const auto can_retract = [position, tail](std::uint32_t reader) {
         const auto current = reader & kPosition;
-        return current != position && !(current == tail && (reader & kAccess));
+        return !(reader & kSelecting) && current != position &&
+               !(current == tail && (reader & kAccess));
     };
     bool retracted = false;
     if (can_retract(encoder_read_.load()) && can_retract(detector_read_.load())) {
@@ -147,7 +149,7 @@ bool FrameBuffer::decrement_write() {
     return retracted;
 }
 
-const Frame* FrameBuffer::read(FrameConsumer consumer) {
+const Frame* FrameBuffer::read(FrameConsumer consumer, std::uint32_t max_behind_frames) {
     if (consumer != FrameConsumer::Encoder && consumer != FrameConsumer::Detector)
         throw std::logic_error("unknown frame consumer");
     auto& cursor = consumer == FrameConsumer::Encoder ? encoder_read_ : detector_read_;
@@ -155,13 +157,21 @@ const Frame* FrameBuffer::read(FrameConsumer consumer) {
     if (position & kAccess)
         throw std::logic_error("increment the read cursor before requesting another frame");
 
+    const bool may_skip = max_behind_frames < capacity;
+    const auto read_state = position | kAccess | (may_skip ? kSelecting : 0);
     for (;;) {
-        cursor.store(position | kAccess);
+        // 选择跳读位置时，写者仍可发布新帧，但不能撤回快照中的帧。
+        cursor.store(read_state);
         const auto state = write_.load();
-        const auto write = state & kPosition;
-        if (!(state & kClosed) && position != write &&
-            !((state & kRetreat) && position == previous_cursor(write)))
-            return &slots_[position % capacity].frame;
+        const auto behind = cursor_distance(state & kPosition, position);
+        if (!(state & kClosed) && behind > 0 &&
+            !((state & kRetreat) && (may_skip || behind == 1))) {
+            const auto skipped = behind > max_behind_frames ? behind / 2 : 0;
+            const auto target = (position + skipped) % kCursorModulus;
+            if (may_skip)
+                cursor.store(target | kAccess);
+            return &slots_[target % capacity].frame;
+        }
 
         cursor.store(position);
         if (state & kClosed)

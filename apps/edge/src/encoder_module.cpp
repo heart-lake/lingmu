@@ -61,23 +61,16 @@ void run_encoder(FrameBuffer& frames, RtpPacketBuffer& packets,
         }
     });
     std::uint64_t encoded = 0;
-    std::uint32_t frames_to_skip = 0;
     while (!runtime.stopping()) {
-        const auto* frame = frames.read(FrameConsumer::Encoder);
+        const auto* frame = frames.read(FrameConsumer::Encoder, settings.max_behind_frames);
         if (!frame)
             break;
-        if (frames_to_skip > 0) {
-            frames.increment_encoder_read();
-            --frames_to_skip;
-            continue;
-        }
 
         metadata = frame->metadata;
         encoder.copy_frame(frame->data);
         frames.increment_encoder_read();
         encoder.encode();
         ++encoded;
-        frames_to_skip = settings.step;
     }
     spdlog::info("Encoder stopped: frames={}", encoded);
 }

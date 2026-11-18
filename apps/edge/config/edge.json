@@ -1,7 +1,7 @@
 {
   "controller": {
     "control_period_ms": 20,
-    "detection_timeout_ms": 200,
+    "detection_timeout_ms": 500,
     "gimbal": {
       "baud_rate": 115200,
       "device": "/dev/ttyS0",
@@ -22,9 +22,9 @@
   },
   "detector": {
     "confidence_threshold": 0.8,
+    "max_behind_frames": 4,
     "model": "assets/models/yolov8n_fp.rknn",
     "nms_threshold": 0.45,
-    "step": 0,
     "target": "person"
   },
   "video": {
@@ -34,8 +34,8 @@
     "fps": 30,
     "gop": 30,
     "height": 480,
+    "max_behind_frames": 4,
     "rotation": 180,
-    "step": 0,
     "width": 640
   },
   "server": {

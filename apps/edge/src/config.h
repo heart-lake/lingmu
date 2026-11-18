@@ -13,14 +13,14 @@ struct VideoSettings {
     std::string device;
     std::uint32_t width = 0, height = 0, fps = 0, bitrate = 0, gop = 0;
     std::uint32_t buffers = 0, rotation = 0;
-    std::uint32_t step = 0;
+    std::uint32_t max_behind_frames = 5;
 };
 struct DetectorSettings {
     std::string model;
     std::string target;
     float confidence_threshold = 0;
     float nms_threshold = 0;
-    std::uint32_t step = 0;
+    std::uint32_t max_behind_frames = 5;
 };
 struct ServerSettings {
     std::string bind_address;

@@ -107,9 +107,14 @@ static std::int64_t read_period(const Json& object, const char* name) {
     return static_cast<std::int64_t>(ms) * 1000;
 }
 
-static std::uint32_t read_frame_step(const Json& object, const char* section) {
+static std::uint32_t read_max_behind_frames(const Json& object, const char* section,
+                                            std::uint32_t default_value) {
+    // 旧配置中的 step 表示固定跳帧间隔，迁移时使用积压阈值的默认值。
+    if (!object.contains("max_behind_frames") && object.contains("step"))
+        return default_value;
+
     try {
-        return read_u32(object, "step");
+        return read_u32(object, "max_behind_frames");
     } catch (const std::invalid_argument& error) {
         throw std::invalid_argument(std::string(section) + "." + error.what());
     }
@@ -143,7 +148,7 @@ Config::Config() {
     video_.gop = read_u32(video, "gop");
     video_.buffers = read_u32(video, "buffers");
     video_.rotation = read_u32(video, "rotation");
-    video_.step = read_frame_step(video, "video");
+    video_.max_behind_frames = read_max_behind_frames(video, "video", video_.max_behind_frames);
     validate_config_path(video_.device, "video.device");
     for (const auto value : {video_.width, video_.height, video_.fps, video_.bitrate, video_.gop}) {
         if (value == 0 || value > std::uint32_t(std::numeric_limits<std::int32_t>::max()))
@@ -163,7 +168,8 @@ Config::Config() {
     detector_.target = read_string(detector, "target");
     detector_.confidence_threshold = read_number<float>(detector, "confidence_threshold");
     detector_.nms_threshold = read_number<float>(detector, "nms_threshold");
-    detector_.step = read_frame_step(detector, "detector");
+    detector_.max_behind_frames = read_max_behind_frames(detector, "detector",
+                                                        detector_.max_behind_frames);
     validate_config_path(detector_.model, "detector.model");
     if (detector_.confidence_threshold < 0 || detector_.confidence_threshold > 1 ||
         detector_.nms_threshold < 0 || detector_.nms_threshold > 1)
@@ -232,10 +238,11 @@ void Config::update_parameters(const TunableParameters& parameters) {
 }
 
 void Config::log_info() const {
-    spdlog::info("Edge configuration: video={}x{}@{} YUYV, bitrate={}, GOP={}, rotation={}, video.step={}; "
-                 "model={}, detector.step={}; server={}:{}; control period={} us, parameter version={}",
+    spdlog::info("Edge configuration: video={}x{}@{} YUYV, bitrate={}, GOP={}, rotation={}, "
+                 "video.max_behind_frames={}; model={}, detector.max_behind_frames={}; "
+                 "server={}:{}; control period={} us, parameter version={}",
                  video_.width, video_.height, video_.fps, video_.bitrate, video_.gop,
-                 video_.rotation, video_.step, detector_.model, detector_.step,
+                 video_.rotation, video_.max_behind_frames, detector_.model, detector_.max_behind_frames,
                  server_.bind_address, server_.port,
                  control_period_us_, parameter_version());
 }
