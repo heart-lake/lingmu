@@ -94,7 +94,7 @@ function fixture(options = {}) {
   return { sync, channel, scheduled, timers, failures, advance, sleep, answer, now: () => time };
 }
 
-test("four timestamps subtract board processing and average the five lowest RTT samples", () => {
+test("empty-packet downlink delay averages half the full elapsed time including board processing", () => {
   const view = fixture({ sampleCount: 6 });
   const delays = [5, 2, 40, 1, 4, 3];
   const processing = [90, 0, 400, 1, 50, 10];
@@ -109,16 +109,44 @@ test("four timestamps subtract board processing and average the five lowest RTT 
   assert.equal(channel.binaryType, "arraybuffer");
   assert.deepEqual([...new Uint8Array(channel.sent[0].data)], [1, 1, 0, 0, 0, 0, 0, 1]);
   assert.equal(view.sync.toEdgeTime(1000), null);
+  assert.equal(view.sync.state.emptyPacketDownlinkMs, null);
   view.advance(1200);
   assert.equal(view.sync.state.valid, true);
   assert.equal(view.sync.state.sampleCount, 5);
   assert.equal(view.sync.state.offsetMs, offset);
-  assert.equal(view.sync.state.roundTripMs, 6);
+  // Elapsed times are 100, 4, 480, 3, 58, 16 ms; the lowest five halves average 18.1 ms.
+  assert.equal(view.sync.state.emptyPacketDownlinkMs, 18.1);
   assert.equal(view.sync.state.phase, "complete");
   assert.equal(view.sync.toEdgeTime(2200), 3434.5);
   assert.equal(view.scheduled.size, 0);
   view.sync.dispose();
+  assert.equal(view.sync.state.emptyPacketDownlinkMs, null);
   assert.equal(view.scheduled.size, 0);
+});
+
+test("sample ranking uses half the full elapsed time and offset uses those same five samples", () => {
+  const view = fixture({ sampleCount: 6 });
+  const networkRoundTrips = [2, 4, 6, 8, 10, 12];
+  const processing = [100, 0, 0, 0, 0, 0];
+  const offsets = [1000, 2000, 3000, 4000, 5000, 6000];
+  const channel = view.channel((channel, request, t1) => {
+    const index = channel.sent.length - 1;
+    const t2 = t1 + offsets[index] + networkRoundTrips[index] / 2;
+    view.timers.setTimeout(() => channel.onmessage({
+      data: response(request, t2, t2 + processing[index])
+    }), networkRoundTrips[index] + processing[index]);
+  });
+  view.sync.attach(channel);
+  view.advance(400);
+  assert.equal(view.sync.state.phase, "complete");
+  assert.equal(view.sync.state.sampleCount, 5);
+  // The first sample has the shortest network time but the longest full elapsed time.
+  // Select samples 2–6: delays [2, 3, 4, 5, 6], offsets [2000, 3000, 4000, 5000, 6000].
+  assert.equal(view.sync.state.emptyPacketDownlinkMs, 4);
+  assert.equal(view.sync.state.offsetMs, 4000);
+  assert.equal(view.sync.toEdgeTime(500), 4500);
+  assert.equal(view.failures.length, 0);
+  view.sync.dispose();
 });
 
 test("asymmetric network paths retain their expected offset bias", () => {
@@ -131,10 +159,10 @@ test("asymmetric network paths retain their expected offset bias", () => {
   view.sync.attach(channel);
   view.advance(150);
   assert.equal(view.sync.state.offsetMs, 4995);
-  assert.equal(view.sync.state.roundTripMs, 20);
+  assert.equal(view.sync.state.emptyPacketDownlinkMs, 13.5);
 });
 
-test("malformed, negative RTT, impossible timestamp, unknown and duplicate replies do not become samples", () => {
+test("malformed replies, board processing beyond elapsed time, impossible timestamps and unknown or duplicate replies are rejected", () => {
   const view = fixture({ sampleCount: 3 });
   const channel = view.channel();
   view.sync.attach(channel);
@@ -203,7 +231,7 @@ test("retained bufferedAmount does not block the bounded startup batch or comple
   assert.equal(view.sync.state.phase, "complete");
   assert.equal(view.sync.state.valid, true);
   assert.equal(view.sync.state.offsetMs, 5000);
-  assert.equal(view.sync.state.roundTripMs, 10);
+  assert.equal(view.sync.state.emptyPacketDownlinkMs, 5);
   assert.equal(view.failures.length, 0);
   assert.equal(view.scheduled.size, 0);
   view.advance(60000);
@@ -367,6 +395,7 @@ test("exhausting completion notifications fails once and a late ACK cannot reviv
   assert.equal(view.sync.state.phase, "failed");
   assert.equal(view.sync.state.valid, false);
   assert.equal(view.sync.state.offsetMs, null);
+  assert.equal(view.sync.state.emptyPacketDownlinkMs, null);
   assert.match(view.sync.state.status, /确认超时/);
   assert.equal(view.failures.length, 1);
   const status = view.sync.state.status;

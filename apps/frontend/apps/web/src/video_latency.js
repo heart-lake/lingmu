@@ -8,7 +8,7 @@ const STALE_MS = 1000;
 const MAX_POINTS = 301;
 const UNSUPPORTED_STATUS = "当前浏览器不支持逐帧延迟测量";
 
-// video_timing 的固定锚点将该视频连接的采集单调时钟映射到 RTP 时间轴。
+// time_sync type=5 的固定锚点将该视频连接的采集单调时钟映射到 RTP 时间轴。
 // 这里只采集单帧延迟和绘图点，不对样本计算均值或分位数。
 export function createVideoLatency({ toEdgeTime, now = () => performance.now() } = {}) {
   const state = reactive({
@@ -59,7 +59,7 @@ export function createVideoLatency({ toEdgeTime, now = () => performance.now() }
     if (disposed || !(data instanceof ArrayBuffer) || data.byteLength !== 24)
       return false;
     const view = new DataView(data);
-    if (view.getUint8(0) !== 1 || view.getUint8(1) !== 1 || view.getUint16(2) !== 0 ||
+    if (view.getUint8(0) !== 1 || view.getUint8(1) !== 5 || view.getUint16(2) !== 0 ||
         view.getUint32(20) !== 90000)
       return false;
     const captureUs = view.getBigUint64(8);

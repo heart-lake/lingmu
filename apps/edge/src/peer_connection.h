@@ -1,0 +1,62 @@
+#pragma once
+#include "network_events.h"
+#include "rtcp_reporter.h"
+#include "rtp_packet.h"
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+#include <rtc/peerconnection.hpp>
+
+namespace lingmu {
+
+// 单个连接承载视频 Track、手动控制、时间计算和性能监控；所有方法由服务器线程调用。
+class PeerConnection final {
+public:
+    PeerConnection(std::shared_ptr<NetworkEvents> events,
+                   std::function<void(const std::string&, std::int64_t)> control);
+    ~PeerConnection();
+    PeerConnection(const PeerConnection&) = delete;
+    PeerConnection& operator=(const PeerConnection&) = delete;
+    void set_offer_handler(std::function<void(const std::string&)> handler);
+    void start_offer();
+    void apply_answer(const std::string& sdp);
+    bool is_connected() const noexcept { return connected_; }
+    void end_session() noexcept;
+    bool session_ended() const noexcept { return session_ended_; }
+    void consume_packet(RtpPacket packet, const RtpTimeline& timeline);
+    void tick(const RtpTimeline& timeline);
+    // 无序、零重传；尚未发送完的旧采样存在时跳过本次采样。
+    void send_buffer_levels(const std::string& message);
+private:
+    bool prepare_timing(const RtpTimeline& timeline);
+    bool transport_closed() const;
+    bool send_media(const rtc::binary& packet);
+    void receive_feedback(rtc::message_variant data);
+    void receive_time_calculation(rtc::message_variant data, std::int64_t received_us);
+    bool send_time_calculation(rtc::binary message);
+    bool send_time_anchor(const RtpAnchor& anchor);
+    std::shared_ptr<NetworkEvents> events_;
+    std::function<void(const std::string&)> offer_handler_;
+    std::function<void(const std::string&, std::int64_t)> control_handler_;
+    std::shared_ptr<rtc::PeerConnection> peer_;
+    std::shared_ptr<rtc::Track> video_track_;
+    std::shared_ptr<rtc::DataChannel> manual_control_channel_;
+    std::shared_ptr<rtc::DataChannel> performance_monitor_channel_;
+    std::shared_ptr<rtc::DataChannel> time_calculation_channel_;
+    bool time_probe_answered_ = false;
+    std::optional<std::uint32_t> time_completion_id_;
+    bool time_anchor_sent_ = false;
+    std::optional<RtcpReporter> reports_;
+    std::vector<RtpPacket> frame_;
+    std::size_t frame_bytes_ = 0;
+    std::optional<std::uint16_t> expected_sequence_;
+    bool connected_ = false;
+    bool session_ended_ = false;
+    bool waiting_keyframe_ = true;
+    bool sent_video_ = false;
+    std::int64_t last_report_us_ = 0;
+};
+
+}  // namespace lingmu

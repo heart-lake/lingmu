@@ -5,8 +5,7 @@
     "gimbal": {
       "baud_rate": 115200,
       "device": "/dev/ttyS0",
-      "heart_timeout_ms": 300,
-      "reconnect_interval_ms": 500
+      "heart_timeout_ms": 300
     },
     "manual_timeout_ms": 100,
     "pan": {
@@ -15,8 +14,6 @@
       "max_speed_deg_s": 60.0
     },
     "parameter_version": 3,
-    "signaling_bind_address": "0.0.0.0",
-    "signaling_port": 8082,
     "tilt": {
       "deadzone_pixels": 3.0,
       "kp": -0.2,
@@ -27,6 +24,7 @@
     "confidence_threshold": 0.8,
     "model": "assets/models/yolov8n_fp.rknn",
     "nms_threshold": 0.45,
+    "step": 0,
     "target": "person"
   },
   "video": {
@@ -34,15 +32,14 @@
     "buffers": 4,
     "device": "/dev/video0",
     "fps": 30,
-    "frames": 0,
     "gop": 30,
     "height": 480,
-    "output": "tmp/camera.h264",
     "rotation": 180,
-    "shared_memory_name": "/lingmu_frames",
-    "shared_memory_slots": 4,
-    "signaling_bind_address": "0.0.0.0",
-    "signaling_port": 8081,
+    "step": 0,
     "width": 640
+  },
+  "server": {
+    "bind_address": "0.0.0.0",
+    "port": 8081
   }
 }

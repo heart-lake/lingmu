@@ -10,12 +10,6 @@
 [submodule "third_party/rknn-toolkit2"]
 	path = apps/edge/third_party/rknn-toolkit2
 	url = https://github.com/airockchip/rknn-toolkit2.git
-[submodule "third_party/cyclonedds"]
-	path = apps/edge/third_party/cyclonedds
-	url = https://github.com/eclipse-cyclonedds/cyclonedds.git
-[submodule "third_party/cyclonedds-cxx"]
-	path = apps/edge/third_party/cyclonedds-cxx
-	url = https://github.com/eclipse-cyclonedds/cyclonedds-cxx.git
 [submodule "third_party/libdatachannel"]
 	path = apps/edge/third_party/libdatachannel
 	url = https://github.com/paullouisageneau/libdatachannel.git

@@ -16,13 +16,7 @@ export function createControlPanel({ send, timers = globalThis }) {
   const state = reactive({
     connected: false,
     mode: "",
-    gimbalReady: null,
-    stopActive: false,
-    panVelocity: 0,
-    tiltVelocity: 0,
-    controlRate: 0,
-    detectionsReceived: 0,
-    detectionsAccepted: 0,
+    status: "连接后请选择模式",
     joystickX: 0,
     joystickY: 0,
     joystickActive: false,
@@ -124,7 +118,11 @@ export function createControlPanel({ send, timers = globalThis }) {
       return;
 
     releaseAll();
-    send(JSON.stringify({ type: "mode", mode }));
+    if (send(JSON.stringify({ type: "mode", mode })) === true) {
+      state.mode = mode.toUpperCase();
+      state.status = `${state.mode} 模式请求已发送`;
+    } else
+      state.status = "模式请求发送失败";
   }
 
   function stop() {
@@ -132,28 +130,8 @@ export function createControlPanel({ send, timers = globalThis }) {
       return;
 
     releaseAll();
-    send(JSON.stringify({ type: "stop" }));
-  }
-
-  function applyStatus(status) {
-    if (!state.connected || disposed || !status || typeof status !== "object")
-      return;
-
-    if (["AUTO", "MANUAL"].includes(status.mode) && status.mode !== state.mode) {
-      clearInput();
-      state.mode = status.mode;
-    }
-    if (status.stop_active === true)
-      clearInput();
-
-    const number = value => Number.isFinite(value) ? value : 0;
-    state.gimbalReady = status.gimbal_ready === true;
-    state.stopActive = status.stop_active === true;
-    state.panVelocity = number(status.pan_deg_s);
-    state.tiltVelocity = number(status.tilt_deg_s);
-    state.controlRate = number(status.control_rate_hz);
-    state.detectionsReceived = number(status.detections_received);
-    state.detectionsAccepted = number(status.detections_accepted);
+    state.status = send(JSON.stringify({ type: "stop" })) === true
+      ? "停止请求已发送" : "停止请求发送失败";
   }
 
   function setConnected(value) {
@@ -161,16 +139,12 @@ export function createControlPanel({ send, timers = globalThis }) {
       return;
 
     state.connected = value;
+    if (value)
+      state.status = "请选择模式；界面仅显示已发送的请求";
     if (!value) {
       clearInput();
       state.mode = "";
-      state.gimbalReady = null;
-      state.stopActive = false;
-      state.panVelocity = 0;
-      state.tiltVelocity = 0;
-      state.controlRate = 0;
-      state.detectionsReceived = 0;
-      state.detectionsAccepted = 0;
+      state.status = "控制通道未连接";
     }
   }
 
@@ -224,6 +198,6 @@ export function createControlPanel({ send, timers = globalThis }) {
     }
   }
 
-  return { state, applyStatus, setConnected, mount, dispose,
+  return { state, setConnected, mount, dispose,
     press, release, releaseAll, setJoystick, releaseJoystick, requestMode, stop };
 }

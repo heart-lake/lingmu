@@ -7,7 +7,6 @@
       "binaryDir": "${sourceDir}/build/lingmu",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "CMAKE_PREFIX_PATH": "${sourceDir}/build/deps",
         "BUILD_TESTING": true
       }
     }

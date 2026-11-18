@@ -9,7 +9,7 @@ function anchor({ originUs = 10000000n, rtp = 500000, ssrc = 1, rate = 90000 } =
   const data = new ArrayBuffer(24);
   const view = new DataView(data);
   view.setUint8(0, 1);
-  view.setUint8(1, 1);
+  view.setUint8(1, 5);
   view.setUint32(4, ssrc);
   view.setBigUint64(8, originUs);
   view.setUint32(16, rtp);

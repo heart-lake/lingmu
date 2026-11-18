@@ -1,16 +1,8 @@
 // 通信模块通过回调通知页面，不直接操作页面元素。
-const signalingPorts = {
-  video: 8081,
-  controller: 8082
-};
-
-export function connectSignaling(role, { onOpen, onMessage, onClose, onError }) {
-  if (!Object.hasOwn(signalingPorts, role))
-    throw new Error("不支持的信令端点：" + role);
-
+export function connectSignaling({ onOpen, onMessage, onClose, onError }) {
   const protocol = location.protocol === "https:" ? "wss:" : "ws:";
   const socket = new WebSocket(
-    `${protocol}//${location.hostname}:${signalingPorts[role]}`
+    `${protocol}//${location.hostname}:8081`
   );
 
   socket.onopen = onOpen;

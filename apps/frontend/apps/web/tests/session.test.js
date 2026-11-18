@@ -106,28 +106,19 @@ function fixture(t, { remoteDescription, iceState = "complete" } = {}) {
       frames.delete(id);
     }
   };
-  const rectangles = [];
-  const canvas = {
-    width: 640, height: 480,
-    getContext: () => ({
-      clearRect() {},
-      strokeRect: (...args) => rectangles.push(args),
-      fillText() {}
-    })
-  };
   const session = createConsoleSession();
-  session.mount(video, canvas, target);
+  session.mount(video, target);
   t.after(() => session.dispose());
 
-  async function connect(role) {
-    session.connect(role);
+  async function connect() {
+    session.connect();
     const socket = sockets.at(-1);
     socket.open();
     await socket.onmessage({ data: JSON.stringify({ type: "offer", sdp: "test offer" }) });
     return { socket, pc: peers.at(-1) };
   }
 
-  return { session, sockets, peers, target, listeners, video, frames, rectangles, connect };
+  return { session, sockets, peers, target, listeners, video, frames, connect };
 }
 
 function channel(label = "control") {
@@ -146,175 +137,6 @@ function channel(label = "control") {
     }
   };
 }
-
-function snapshot(request) {
-  return {
-    type: "parameters", protocol_version: 1, request_id: request.request_id,
-    ok: true, version: 4,
-    parameters: {
-      pan: { kp: 0.1, deadzone_pixels: 5, max_speed_deg_s: 20 },
-      tilt: { kp: -0.2, deadzone_pixels: 6, max_speed_deg_s: 25 }
-    },
-    limits: {
-      kp: { min: -100, max: 100 }, deadzone_pixels: { min: 0, max: 4096 },
-      max_speed_deg_s: { min: 0, max: 87.89 }
-    }
-  };
-}
-
-test("control channel routes state, detection and ACKs, and invalidates parameters on failure", async t => {
-  const { session, rectangles, connect, target } = fixture(t);
-  const { pc } = await connect("controller");
-  const control = channel();
-  pc.ondatachannel({ channel: control });
-  assert.equal(control.sent.length, 1);
-  assert.equal(control.sent[0].type, "get_parameters");
-  control.receive(snapshot(control.sent[0]));
-  assert.equal(session.tuningPanel.state.confirmed.version, 4);
-  assert.equal(session.tuningPanel.state.applyDisabled, false);
-
-  control.receive({ type: "status", mode: "MANUAL", gimbal_ready: true });
-  assert.equal(session.controlPanel.state.mode, "MANUAL");
-  assert.equal(session.controlPanel.state.padEnabled, true);
-  control.receive({ type: "detection", image_width: 640, image_height: 480,
-    boxes: [{ left: 10, top: 20, right: 50, bottom: 80, score: 0.9 }] });
-  assert.deepEqual(rectangles, [[10, 20, 40, 60]]);
-
-  control.sendFailed = true;
-  session.tuningPanel.submitParameters();
-  assert.match(session.tuningPanel.state.status, /发送失败/);
-  assert.equal(session.tuningPanel.state.applyDisabled, true);
-  control.sendFailed = false;
-  session.tuningPanel.requestParameters();
-  control.receive(snapshot(control.sent.at(-1)));
-  control.onerror();
-  assert.equal(session.tuningPanel.state.confirmed, null);
-  assert.equal(session.controlPanel.state.connected, false);
-  control.receive(snapshot(control.sent.at(-1)));
-  assert.equal(session.tuningPanel.state.confirmed, null);
-
-  control.onopen();
-  control.receive(snapshot(control.sent.at(-1)));
-  control.readyState = "closed";
-  control.onclose();
-  assert.equal(session.tuningPanel.state.confirmed, null);
-  assert.equal(session.tuningPanel.state.draft.pan.kp, "");
-  const staleMessage = control.onmessage;
-  target.emit("pagehide");
-  assert.equal(control.onmessage, null);
-  staleMessage({ data: JSON.stringify(snapshot(control.sent.at(-1))) });
-  assert.equal(session.tuningPanel.state.confirmed, null);
-});
-
-test("video and controller negotiate separately, reject duplicate channels, and dispose all resources", async t => {
-  const { session, sockets, connect, video, frames, listeners } = fixture(t);
-  const preview = await connect("video");
-  const controller = await connect("controller");
-  assert.deepEqual(sockets.map(socket => socket.url), ["ws://board.test:8081", "ws://board.test:8082"]);
-  session.connect("controller");
-  assert.equal(sockets.length, 2);
-  assert.deepEqual(preview.socket.sent, [{ type: "request" }, { type: "answer", sdp: "test answer" }]);
-  await preview.socket.onmessage({ data: JSON.stringify({ type: "offer", sdp: "duplicate" }) });
-  assert.equal(preview.socket.sent.length, 2);
-
-  const control = channel();
-  controller.pc.ondatachannel({ channel: control });
-  const duplicate = channel();
-  const unexpected = channel("unexpected");
-  controller.pc.ondatachannel({ channel: duplicate });
-  controller.pc.ondatachannel({ channel: unexpected });
-  assert.equal(duplicate.readyState, "closed");
-  assert.equal(unexpected.readyState, "closed");
-
-  const stream = {};
-  const track = { kind: "video" };
-  preview.pc.ontrack({ track, streams: [stream] });
-  assert.equal(video.srcObject, stream);
-  video.onplaying();
-  assert.equal(session.state.videoState, "正在播放");
-  const [id, callback] = frames.entries().next().value;
-  frames.delete(id);
-  callback(1000, { presentedFrames: 1 });
-  assert.match(session.state.videoStats, /640×480.*1 帧/);
-
-  controller.pc.connectionState = "failed";
-  controller.pc.onconnectionstatechange();
-  assert.equal(preview.pc.connectionState, "connected");
-  assert.equal(video.srcObject, stream);
-  session.dispose();
-  session.dispose();
-  assert.equal(preview.pc.connectionState, "closed");
-  assert.equal(video.srcObject, null);
-  assert.equal(track.onended, null);
-  assert.equal(frames.size, 0);
-  assert.ok([...listeners.values()].every(set => set.size === 0));
-  assert.ok(sockets.every(socket => socket.readyState === 3));
-  session.connect("video");
-  assert.equal(sockets.length, 2);
-});
-
-test("disposing during asynchronous negotiation never sends an answer or revives state", async t => {
-  let resolveRemote;
-  const remote = new Promise(resolve => { resolveRemote = resolve; });
-  const { session, sockets } = fixture(t, { remoteDescription: () => remote });
-  session.connect("controller");
-  const socket = sockets[0];
-  socket.open();
-  const pending = socket.onmessage({ data: JSON.stringify({ type: "offer", sdp: "test offer" }) });
-  session.dispose();
-  const output = session.state.output;
-  resolveRemote();
-  await pending;
-  assert.deepEqual(socket.sent, [{ type: "request" }]);
-  assert.equal(session.state.controller.status, "closed");
-  assert.equal(session.state.output, output);
-});
-
-test("video alone owns time_sync and a startup interruption closes it without restarting", async t => {
-  const { session, connect, target } = fixture(t);
-  const { pc } = await connect("video");
-  assert.equal(typeof pc.ontrack, "function");
-  const sync = channel("time_sync");
-  pc.ondatachannel({ channel: sync });
-  assert.equal(sync.binaryType, "arraybuffer");
-  assert.equal(session.clockSync.state.connected, true);
-  assert.equal(sync.sent[0].byteLength, 8);
-  assert.equal(session.controlPanel.state.connected, false);
-  for (const label of ["time_sync", "control", "unexpected"]) {
-    const rejected = channel(label);
-    pc.ondatachannel({ channel: rejected });
-    assert.equal(rejected.readyState, "closed");
-  }
-
-  const controller = await connect("controller");
-  controller.pc.connectionState = "failed";
-  controller.pc.onconnectionstatechange();
-  assert.equal(session.clockSync.state.connected, true);
-
-  const staleMessage = sync.onmessage;
-  const staleOpen = sync.onopen;
-  const staleStateChange = pc.onconnectionstatechange;
-  pc.connectionState = "disconnected";
-  pc.onconnectionstatechange();
-  assert.equal(pc.connectionState, "closed");
-  assert.equal(session.state.video.status, "failed");
-  assert.equal(session.clockSync.state.phase, "failed");
-  assert.equal(session.clockSync.toEdgeTime(performance.now()), null);
-  target.document.visibilityState = "hidden";
-  target.emit("visibilitychange");
-  pc.connectionState = "connected";
-  staleStateChange();
-  assert.equal(sync.sent.length, 1);
-  target.document.visibilityState = "visible";
-  target.emit("visibilitychange");
-  assert.equal(sync.onmessage, null);
-  assert.equal(sync.readyState, "closed");
-  assert.equal(session.clockSync.state.connected, false);
-  staleOpen();
-  staleMessage({ data: new ArrayBuffer(24) });
-  assert.equal(session.clockSync.state.valid, false);
-  assert.equal(sync.sent.length, 1);
-});
 
 function startupClock(t) {
   const origin = 1700000000000;
@@ -341,39 +163,186 @@ function answerStartupSamples(t, sync) {
   assert.equal(new DataView(sync.sent.at(-1)).getUint8(1), 3);
 }
 
-test("successful startup preserves its offset and sends nothing after visibility or transport recovery", async t => {
+function videoAnchor(captureUs, start = 0xffffff00) {
+  const message = new ArrayBuffer(24);
+  const view = new DataView(message);
+  view.setUint8(0, 1);
+  view.setUint8(1, 5);
+  view.setUint32(4, 1);
+  view.setBigUint64(8, BigInt(captureUs));
+  view.setUint32(16, start);
+  view.setUint32(20, 90000);
+  return message;
+}
+
+test("one socket and one peer negotiate video and all three data channels", async t => {
+  const { session, sockets, peers, connect, video, frames, listeners } = fixture(t);
+  const { socket, pc } = await connect();
+  session.connect();
+  assert.equal(sockets.length, 1);
+  assert.equal(peers.length, 1);
+  assert.equal(socket.url, "ws://board.test:8081");
+  assert.deepEqual(socket.sent, [{ type: "request" }, { type: "answer", sdp: "test answer" }]);
+  await socket.onmessage({ data: JSON.stringify({ type: "offer", sdp: "duplicate" }) });
+  assert.equal(peers.length, 1);
+  const control = channel();
+  pc.ondatachannel({ channel: control });
+  assert.equal(control.sent.length, 0);
+  assert.equal(session.controlPanel.state.connected, true);
+  assert.equal(session.tuningPanel.state.applyDisabled, false);
+  assert.equal(session.controlPanel.state.padEnabled, false);
+  session.controlPanel.requestMode("manual");
+  assert.equal(session.controlPanel.state.padEnabled, true);
+  assert.deepEqual(control.sent, [{ type: "mode", mode: "manual" }]);
+  assert.equal(control.onmessage, undefined);
+
+  const sync = channel("time_sync");
+  pc.ondatachannel({ channel: sync });
+  assert.equal(sync.binaryType, "arraybuffer");
+  assert.equal(sync.sent[0].byteLength, 8);
+  const monitor = channel("性能监控");
+  pc.ondatachannel({ channel: monitor });
+  assert.equal(session.performanceMonitor.state.connected, true);
+  assert.equal(monitor.sent.length, 0);
+  for (const label of ["control", "time_sync", "性能监控", "video_timing", "performance_monitor", "unexpected"]) {
+    const rejected = channel(label);
+    pc.ondatachannel({ channel: rejected });
+    assert.equal(rejected.readyState, "closed");
+  }
+  const stream = {};
+  const track = { kind: "video" };
+  pc.ontrack({ track, streams: [stream] });
+  assert.equal(video.srcObject, stream);
+  video.onplaying();
+  assert.equal(session.state.videoState, "正在播放");
+  assert.equal(frames.size, 1);
+  session.dispose();
+  session.dispose();
+  assert.equal(pc.connectionState, "closed");
+  assert.equal(video.srcObject, null);
+  assert.equal(track.onended, null);
+  assert.equal(frames.size, 0);
+  assert.ok([...listeners.values()].every(set => set.size === 0));
+  assert.equal(socket.readyState, 3);
+  assert.equal(control.readyState, "closed");
+  assert.equal(sync.readyState, "closed");
+  assert.equal(monitor.readyState, "closed");
+  assert.equal(monitor.onmessage, null);
+  session.connect();
+  assert.equal(sockets.length, 1);
+});
+
+test("control send failure never enables manual input and channel error closes the shared connection", async t => {
+  const { session, connect } = fixture(t);
+  const { pc } = await connect();
+  const control = channel();
+  pc.ondatachannel({ channel: control });
+  control.sendFailed = true;
+  session.controlPanel.requestMode("manual");
+  assert.equal(session.controlPanel.state.mode, "");
+  assert.match(session.controlPanel.state.status, /发送失败/);
+  control.onerror();
+  assert.equal(pc.connectionState, "closed");
+  assert.equal(session.controlPanel.state.connected, false);
+  assert.equal(session.tuningPanel.state.applyDisabled, true);
+});
+
+test("disposing during asynchronous negotiation cannot send an answer or revive state", async t => {
+  let resolveRemote;
+  const remote = new Promise(resolve => { resolveRemote = resolve; });
+  const { session, sockets } = fixture(t, { remoteDescription: () => remote });
+  session.connect();
+  const socket = sockets[0];
+  socket.open();
+  const pending = socket.onmessage({ data: JSON.stringify({ type: "offer", sdp: "test offer" }) });
+  session.dispose();
+  const output = session.state.output;
+  resolveRemote();
+  await pending;
+  assert.deepEqual(socket.sent, [{ type: "request" }]);
+  assert.equal(session.state.connection.status, "closed");
+  assert.equal(session.state.output, output);
+});
+
+test("disposing cancels pending ICE gathering without waiting for its timeout", async t => {
+  const { session, sockets } = fixture(t, { iceState: "gathering" });
+  session.connect();
+  const socket = sockets[0];
+  socket.open();
+  const pending = socket.onmessage({ data: JSON.stringify({ type: "offer", sdp: "test offer" }) });
+  await new Promise(resolve => setImmediate(resolve));
+  session.dispose();
+  await pending;
+  assert.deepEqual(socket.sent, [{ type: "request" }]);
+  assert.equal(session.state.connection.status, "closed");
+});
+
+test("time_sync accepts the type5 anchor after completing startup and computes video latency", async t => {
   startupClock(t);
-  const { session, connect, target } = fixture(t);
-  const { pc } = await connect("video");
+  const { session, connect, frames, video, target } = fixture(t);
+  const { pc } = await connect();
   const sync = channel("time_sync");
   pc.ondatachannel({ channel: sync });
   answerStartupSamples(t, sync);
-  assert.equal(session.clockSync.state.phase, "confirming");
-  assert.equal(session.clockSync.state.valid, false);
   const ack = sync.sent.at(-1).slice(0);
   new DataView(ack).setUint8(1, 4);
   sync.onmessage({ data: ack });
   assert.equal(session.clockSync.state.phase, "complete");
   assert.equal(session.clockSync.state.offsetMs, 5000);
+  assert.equal(session.clockSync.state.emptyPacketDownlinkMs, 5);
+  const anchor = videoAnchor((performance.now() + 5000 - 100) * 1000);
+  sync.onmessage({ data: anchor });
+  assert.equal(session.videoLatency.state.anchorReady, true);
+  const track = { kind: "video" };
+  pc.ontrack({ track, streams: [{}] });
+  const [id, callback] = frames.entries().next().value;
+  frames.delete(id);
+  callback(performance.now(), {
+    presentedFrames: 2, rtpTimestamp: (0xffffff00 + 4500) >>> 0,
+    expectedDisplayTime: performance.now() + 10
+  });
+  assert.equal(session.videoLatency.state.latestMs, 60);
+  assert.equal(session.videoLatency.state.points[0].value, 60);
+  video.paused = true;
+  video.onpause();
+  assert.equal(session.videoLatency.state.latestMs, null);
   target.document.visibilityState = "hidden";
   target.emit("visibilitychange");
-  pc.connectionState = "disconnected";
-  pc.onconnectionstatechange();
-  t.mock.timers.tick(120000);
-  pc.connectionState = "connected";
-  pc.onconnectionstatechange();
   target.document.visibilityState = "visible";
   target.emit("visibilitychange");
-  t.mock.timers.tick(120000);
-  assert.equal(session.clockSync.toEdgeTime(performance.now()), performance.now() + 5000);
   assert.equal(sync.sent.length, 21);
-  assert.equal(pc.connectionState, "connected");
+  const staleMessage = sync.onmessage;
+  session.dispose();
+  staleMessage({ data: anchor });
+  assert.equal(session.videoLatency.state.anchorReady, false);
+  assert.equal(session.videoLatency.state.points.length, 0);
 });
 
-test("missing startup acknowledgement closes the video connection and ignores a late acknowledgement", async t => {
+test("startup interruption closes the single peer and ignores stale callbacks", async t => {
+  const { session, connect } = fixture(t);
+  const { pc } = await connect();
+  const sync = channel("time_sync");
+  const control = channel();
+  pc.ondatachannel({ channel: control });
+  pc.ondatachannel({ channel: sync });
+  const lateMessage = sync.onmessage;
+  const lateOpen = sync.onopen;
+  pc.connectionState = "disconnected";
+  pc.onconnectionstatechange();
+  assert.equal(pc.connectionState, "closed");
+  assert.equal(session.state.connection.status, "failed");
+  assert.equal(session.clockSync.state.phase, "failed");
+  assert.equal(session.controlPanel.state.connected, false);
+  lateOpen();
+  lateMessage({ data: videoAnchor(1000000) });
+  assert.equal(session.videoLatency.state.anchorReady, false);
+  assert.equal(sync.sent.length, 1);
+});
+
+test("missing startup acknowledgement closes the peer without accepting a late ACK", async t => {
   startupClock(t);
   const { session, connect } = fixture(t);
-  const { pc } = await connect("video");
+  const { pc } = await connect();
   const sync = channel("time_sync");
   pc.ondatachannel({ channel: sync });
   answerStartupSamples(t, sync);
@@ -383,141 +352,28 @@ test("missing startup acknowledgement closes the video connection and ignores a 
   for (let i = 0; i < 10; ++i)
     t.mock.timers.tick(200);
   assert.equal(session.clockSync.state.phase, "failed");
-  assert.match(session.clockSync.state.status, /确认超时/);
   assert.equal(pc.connectionState, "closed");
-  assert.equal(session.state.video.status, "failed");
-  assert.equal(sync.sent.length, 30);
   lateMessage({ data: ack });
-  t.mock.timers.tick(120000);
   assert.equal(session.clockSync.state.valid, false);
-  assert.equal(sync.sent.length, 30);
-});
-
-test("disposing cancels pending ICE gathering without waiting for its timeout", async t => {
-  const { session, sockets } = fixture(t, { iceState: "gathering" });
-  session.connect("video");
-  const socket = sockets[0];
-  socket.open();
-  const pending = socket.onmessage({ data: JSON.stringify({ type: "offer", sdp: "test offer" }) });
-  await new Promise(resolve => setImmediate(resolve));
-  session.dispose();
-  await pending;
-  assert.deepEqual(socket.sent, [{ type: "request" }]);
-  assert.equal(session.state.video.status, "closed");
-});
-
-function videoAnchor(captureUs, start = 0xffffff00) {
-  const message = new ArrayBuffer(24);
-  const view = new DataView(message);
-  view.setUint8(0, 1);
-  view.setUint8(1, 1);
-  view.setUint32(4, 1);
-  view.setBigUint64(8, BigInt(captureUs));
-  view.setUint32(16, start);
-  view.setUint32(20, 90000);
-  return message;
-}
-
-test("video timing received before the track maps displayed RTP and survives temporary interruptions", async t => {
-  startupClock(t);
-  const { session, connect, frames, video, target } = fixture(t);
-  const { pc } = await connect("video");
-  const sync = channel("time_sync");
-  pc.ondatachannel({ channel: sync });
-  answerStartupSamples(t, sync);
-  const ack = sync.sent.at(-1).slice(0);
-  new DataView(ack).setUint8(1, 4);
-  sync.onmessage({ data: ack });
-
-  const timing = channel("video_timing");
-  pc.ondatachannel({ channel: timing });
-  assert.equal(timing.binaryType, "arraybuffer");
-  const anchor = videoAnchor((performance.now() + 5000 - 100) * 1000);
-  timing.onmessage({ data: anchor });
-  const duplicate = channel("video_timing");
-  pc.ondatachannel({ channel: duplicate });
-  assert.equal(duplicate.readyState, "closed");
-  const track = { kind: "video" };
-  pc.ontrack({ track, streams: [{}] });
-  assert.equal(session.videoLatency.state.anchorReady, true);
-
-  function frame(deltaTicks) {
-    const [id, callback] = frames.entries().next().value;
-    frames.delete(id);
-    callback(performance.now(), {
-      presentedFrames: 2, rtpTimestamp: (0xffffff00 + deltaTicks) >>> 0,
-      expectedDisplayTime: performance.now() + 10
-    });
-  }
-
-  frame(4500);
-  assert.equal(session.videoLatency.state.latestMs, 60);
-  assert.equal(session.videoLatency.state.points[0].value, 60);
-  timing.readyState = "closed";
-  timing.onclose();
-  assert.equal(session.videoLatency.state.anchorReady, true);
-  assert.equal(session.videoLatency.state.latestMs, 60);
-
-  video.paused = true;
-  video.onpause();
-  assert.equal(session.videoLatency.state.latestMs, null);
-  assert.ok(session.videoLatency.state.points.some(point => point.value === null));
-  frame(4500);
-  assert.equal(session.videoLatency.state.latestMs, null);
-  video.paused = false;
-  target.document.visibilityState = "hidden";
-  target.emit("visibilitychange");
-  frame(4500);
-  assert.equal(session.videoLatency.state.latestMs, null);
-  target.document.visibilityState = "visible";
-  target.emit("visibilitychange");
-  pc.connectionState = "disconnected";
-  pc.onconnectionstatechange();
-  assert.equal(session.videoLatency.state.latestMs, null);
-  t.mock.timers.tick(100);
-  pc.connectionState = "connected";
-  pc.onconnectionstatechange();
-  frame(13500);
-  assert.equal(session.videoLatency.state.latestMs, 60);
-  assert.equal(sync.sent.length, 21);
-
-  t.mock.timers.tick(1250);
-  assert.equal(session.videoLatency.state.latestMs, null);
-  track.onended();
-  t.mock.timers.tick(31000);
-  assert.equal(session.videoLatency.state.points.length, 0);
-  const staleMessage = timing.onmessage;
-  session.dispose();
-  assert.equal(timing.onmessage, null);
-  assert.equal(timing.readyState, "closed");
-  assert.equal(session.videoLatency.state.points.length, 0);
-  assert.equal(session.videoLatency.state.anchorReady, false);
-  staleMessage({ data: anchor });
-  assert.equal(session.videoLatency.state.anchorReady, false);
 });
 
 test("a browser without frame callbacks keeps preview and reports latency unavailable", async t => {
   const { session, connect, video } = fixture(t);
   video.requestVideoFrameCallback = undefined;
   video.getVideoPlaybackQuality = () => ({ totalVideoFrames: 10 });
-  const { pc } = await connect("video");
+  const { pc } = await connect();
   const stream = {};
   pc.ontrack({ track: { kind: "video" }, streams: [stream] });
   assert.equal(video.srcObject, stream);
-  assert.equal(session.videoLatency.state.latestMs, null);
-  assert.match(session.videoLatency.state.status, /不支持/);
-  const timing = channel("video_timing");
-  pc.ondatachannel({ channel: timing });
-  timing.onmessage({ data: videoAnchor(1000000) });
   assert.match(session.videoLatency.state.status, /不支持/);
 });
 
-test("a different video source cannot reuse the fixed timeline of the same connection", async t => {
+test("a different video track cannot reuse the fixed timeline of a connection", async t => {
   const { session, connect, video } = fixture(t);
-  const { pc } = await connect("video");
-  const timing = channel("video_timing");
-  pc.ondatachannel({ channel: timing });
-  timing.onmessage({ data: videoAnchor(1000000) });
+  const { pc } = await connect();
+  const sync = channel("time_sync");
+  pc.ondatachannel({ channel: sync });
+  sync.onmessage({ data: videoAnchor(1000000) });
   const track = { kind: "video" };
   pc.ontrack({ track, streams: [{}] });
   track.onended();
@@ -525,5 +381,78 @@ test("a different video source cannot reuse the fixed timeline of the same conne
   assert.equal(pc.connectionState, "closed");
   assert.equal(video.srcObject, null);
   assert.equal(session.videoLatency.state.anchorReady, false);
-  assert.match(session.state.videoState, /视频源已变化/);
+});
+
+function bufferLevels(timestamp = 1000000, size = 4) {
+  return { type: "buffer_levels", version: 1, timestamp_us: timestamp,
+    buffers: Object.fromEntries(["frames", "rtp_packets", "detections", "manual_commands"]
+      .map(key => [key, { size, capacity: 16 }])) };
+}
+
+test("performance monitoring runs before clock synchronization and without video playback", async t => {
+  startupClock(t);
+  const { session, connect, video, target } = fixture(t);
+  const { pc } = await connect();
+  const monitor = channel("性能监控");
+  pc.ondatachannel({ channel: monitor });
+  assert.equal(session.clockSync.state.valid, false);
+  assert.equal(video.srcObject, null);
+  monitor.receive(bufferLevels());
+  assert.equal(session.performanceMonitor.state.buffers.frames.latestSize, 4);
+  assert.equal(session.performanceMonitor.state.buffers.frames.latestAt, performance.now());
+  target.document.visibilityState = "hidden";
+  target.emit("visibilitychange");
+  t.mock.timers.tick(500);
+  assert.equal(session.performanceMonitor.state.buffers.frames.latestSize, null);
+  assert.match(session.performanceMonitor.state.status, /超时/);
+  monitor.receive(bufferLevels(1500000, 16));
+  assert.equal(session.performanceMonitor.state.buffers.frames.latestSize, 16);
+  assert.equal(session.clockSync.state.valid, false);
+  assert.equal(video.srcObject, null);
+  assert.equal(monitor.sent.length, 0);
+});
+
+test("performance channel closure clears readings and late handlers cannot revive a closed session", async t => {
+  const { session, connect } = fixture(t);
+  const { pc } = await connect();
+  const monitor = channel("性能监控");
+  pc.ondatachannel({ channel: monitor });
+  monitor.receive(bufferLevels());
+  const lateMessage = monitor.onmessage;
+  const lateOpen = monitor.onopen;
+  monitor.readyState = "closed";
+  monitor.onclose();
+  assert.equal(session.performanceMonitor.state.buffers.frames.latestSize, null);
+  assert.equal(pc.connectionState, "connected");
+  lateMessage({ data: JSON.stringify(bufferLevels(1100000, 9)) });
+  assert.equal(session.performanceMonitor.state.buffers.frames.latestSize, null);
+  pc.connectionState = "failed";
+  pc.onconnectionstatechange();
+  assert.equal(monitor.onmessage, null);
+  monitor.readyState = "open";
+  lateOpen();
+  lateMessage({ data: JSON.stringify(bufferLevels(1200000, 9)) });
+  assert.equal(session.performanceMonitor.state.connected, false);
+  assert.equal(session.performanceMonitor.state.buffers.frames.latestSize, null);
+  session.dispose();
+  lateMessage({ data: JSON.stringify(bufferLevels(1300000, 9)) });
+  assert.deepEqual(session.performanceMonitor.state.buffers.frames.points, []);
+});
+
+test("peer disconnection clears monitoring immediately and requires a new sample on recovery", async t => {
+  const { session, connect } = fixture(t);
+  const { pc } = await connect();
+  const monitor = channel("性能监控");
+  pc.ondatachannel({ channel: monitor });
+  monitor.receive(bufferLevels());
+  pc.connectionState = "disconnected";
+  pc.onconnectionstatechange();
+  assert.equal(session.performanceMonitor.state.buffers.frames.latestSize, null);
+  monitor.receive(bufferLevels(1100000, 8));
+  assert.equal(session.performanceMonitor.state.buffers.frames.latestSize, null);
+  pc.connectionState = "connected";
+  pc.onconnectionstatechange();
+  assert.equal(session.performanceMonitor.state.buffers.frames.latestSize, null);
+  monitor.receive(bufferLevels(1200000, 12));
+  assert.equal(session.performanceMonitor.state.buffers.frames.latestSize, 12);
 });

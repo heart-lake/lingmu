@@ -3,17 +3,18 @@ import { reactive } from "vue";
 const MAX_TIMESTAMP_US = BigInt(Number.MAX_SAFE_INTEGER);
 const CLOCK_GAP_MS = 5000;
 
-// time_sync 为大端二进制，格式见 edge/src/common/time_sync_channel.h。
+// time_sync 为大端二进制，格式见 apps/edge/src/peer_connection.cpp 中的 PeerConnection::receive_time_calculation。
 // 每个视频连接只校时一轮；成功后 type=3 通知 Edge 放行视频，type=4 确认。
 // 完成通知的重发不重新采样。映射为 edge_ms = performance_ms + offsetMs。
 export function createClockSync({
   now = () => performance.now(), wallNow = () => Date.now(), timers = globalThis,
   sampleCount = 20, sampleIntervalMs = 50, sampleTimeoutMs = 1000,
-  completionIntervalMs = 200, completionAttempts = 10, onFailure = () => {}
+  completionIntervalMs = 200, completionAttempts = 10, onFailure = () => {},
+  onAnchor = () => {}
 } = {}) {
   const state = reactive({
     connected: false, valid: false, phase: "waiting", status: "等待视频校时通道",
-    offsetMs: null, roundTripMs: null, sampleCount: 0
+    offsetMs: null, emptyPacketDownlinkMs: null, sampleCount: 0
   });
   const pending = new Map();
   let channel = null;
@@ -43,7 +44,7 @@ export function createClockSync({
   function clearMapping() {
     state.valid = false;
     state.offsetMs = null;
-    state.roundTripMs = null;
+    state.emptyPacketDownlinkMs = null;
     state.sampleCount = 0;
   }
 
@@ -102,7 +103,7 @@ export function createClockSync({
     nextSendAt = at + sampleIntervalMs;
 
     // 已收到回包时浏览器 bufferedAmount 仍可能非零，不能据此跳过后续请求。
-    // 单轮最多 sampleCount 个 8 字节请求，积压样本由超时和 RTT 筛选处理。
+    // 单轮最多 sampleCount 个 8 字节请求，积压样本由超时和延迟筛选处理。
     const payload = header(1);
     const id = nextRequestId;
     const t1 = now();
@@ -134,9 +135,9 @@ export function createClockSync({
       return;
     }
 
-    const best = samples.sort((a, b) => a.rtt - b.rtt).slice(0, 5);
+    const best = samples.sort((a, b) => a.downlinkMs - b.downlinkMs).slice(0, 5);
     state.offsetMs = best.reduce((sum, sample) => sum + sample.offset, 0) / best.length;
-    state.roundTripMs = best.reduce((sum, sample) => sum + sample.rtt, 0) / best.length;
+    state.emptyPacketDownlinkMs = best.reduce((sum, sample) => sum + sample.downlinkMs, 0) / best.length;
     state.sampleCount = best.length;
     samples = [];
     state.phase = "confirming";
@@ -219,7 +220,8 @@ export function createClockSync({
     const t1 = pending.get(id);
     if (t1 === undefined)
       return;
-    if (t4 < t1 || t4 - t1 >= sampleTimeoutMs) {
+    const elapsedMs = t4 - t1;
+    if (!Number.isFinite(elapsedMs) || elapsedMs < 0 || elapsedMs >= sampleTimeoutMs) {
       pending.delete(id);
       return;
     }
@@ -230,12 +232,11 @@ export function createClockSync({
       return;
     const t2 = Number(t2us) / 1000;
     const t3 = Number(t3us) / 1000;
-    const rtt = (t4 - t1) - (t3 - t2);
-    if (!Number.isFinite(rtt) || rtt < 0)
+    if (t3 - t2 > elapsedMs)
       return;
 
     pending.delete(id);
-    samples.push({ rtt, offset: ((t2 - t1) + (t3 - t4)) / 2 });
+    samples.push({ downlinkMs: elapsedMs / 2, offset: ((t2 - t1) + (t3 - t4)) / 2 });
     if (attempts >= sampleCount && pending.size === 0)
       finishBatch(t4);
     schedule(t4);
@@ -295,7 +296,12 @@ export function createClockSync({
     channel.onerror = closed;
     channel.onmessage = (event) => {
       const t4 = now();
-      if (active())
+      if (!active())
+        return;
+      if (event.data instanceof ArrayBuffer && event.data.byteLength >= 2 &&
+          new DataView(event.data).getUint8(1) === 5)
+        onAnchor(event.data);
+      else
         receive(event.data, t4);
     };
     opened();

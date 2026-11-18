@@ -2,7 +2,7 @@
 import { computed } from "vue";
 
 const props = defineProps({ state: { type: Object, required: true } });
-const plot = { left: 54, top: 22, width: 568, height: 164 };
+const plot = { left: 48, top: 30, width: 256, height: 100 };
 const windowMs = computed(() => props.state.windowMs || 30000);
 const visiblePoints = computed(() => props.state.points.filter(point =>
   Number.isFinite(point.at) && point.at >= props.state.nowMs - windowMs.value &&
@@ -55,11 +55,10 @@ const latestLabel = computed(() => Number.isFinite(props.state.latestMs) && prop
 <template>
   <section class="latency-panel" aria-labelledby="latency-heading">
     <div class="latency-heading-row">
-      <h2 id="latency-heading">采集到预计呈现延迟（估计）</h2>
+      <h3 id="latency-heading">采集到预计呈现延迟（估计）</h3>
       <strong id="video-latency" :aria-label="`最新延迟：${latestLabel}`">{{ latestLabel }}</strong>
     </div>
-    <p id="video-latency-state" role="status">{{ state.status }}</p>
-    <svg id="latency-chart" viewBox="0 0 640 230" role="img"
+    <svg id="latency-chart" viewBox="0 0 320 160" role="img"
       aria-labelledby="latency-chart-title latency-chart-description">
       <title id="latency-chart-title">最近 {{ windowMs / 1000 }} 秒的视频延迟曲线</title>
       <desc id="latency-chart-description">
@@ -85,15 +84,16 @@ const latestLabel = computed(() => Number.isFinite(props.state.latestMs) && prop
       <text v-if="validPoints.length === 0" :x="plot.left + plot.width / 2"
         :y="plot.top + plot.height / 2" text-anchor="middle" class="empty-label">等待有效延迟样本</text>
     </svg>
+    <p id="video-latency-state" role="status">{{ state.status }}</p>
     <p class="latency-note">最近 {{ windowMs / 1000 }} 秒；缺失样本处断线。估计值受启动校时误差影响，预计呈现时间不等于屏幕实际发光时间。</p>
   </section>
 </template>
 
 <style scoped>
-.latency-panel { box-sizing: border-box; width: 640px; max-width: 100%; margin-top: 20px; }
-.latency-heading-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.latency-heading-row h2 { margin: 0; font-size: 1.05rem; }
-#video-latency { font-size: 1.3rem; color: #1763a6; font-variant-numeric: tabular-nums; }
+.latency-panel { container-type: inline-size; }
+.latency-heading-row { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 12px; flex-wrap: wrap; margin-bottom: 8px; }
+.latency-heading-row h3 { margin: 0; font-size: 1rem; }
+#video-latency { font-size: 1.2rem; color: #1763a6; font-variant-numeric: tabular-nums; }
 #video-latency-state { margin: 8px 0; color: #555; font-size: 0.9rem; }
 #latency-chart { display: block; width: 100%; background: #fafbfc; border: 1px solid #ddd; box-sizing: border-box; }
 .grid-line { stroke: #e2e6ea; stroke-width: 1; }
@@ -102,7 +102,7 @@ const latestLabel = computed(() => Number.isFinite(props.state.latestMs) && prop
 .latency-dot { fill: #1763a6; }
 .empty-label { font-size: 14px; fill: #666; }
 .latency-note { color: #666; font-size: 0.8rem; line-height: 1.6; margin: 8px 0 0; }
-@media (max-width: 480px) {
+@container (max-width: 240px) {
   .axis-label { font-size: 16px; }
   .empty-label { font-size: 18px; }
 }

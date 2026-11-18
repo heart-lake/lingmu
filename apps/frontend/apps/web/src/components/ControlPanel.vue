@@ -71,17 +71,8 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <p>
-    模式：<span id="mode-state">{{ panel.state.mode || "未知" }}</span>；
-    云台：<span id="gimbal-state">{{ panel.state.gimbalReady === null ? "未知" : panel.state.gimbalReady ? "就绪" : "未就绪" }}</span>；
-    停止：<span id="stop-state">{{ panel.state.stopActive ? "是" : "否" }}</span>
-  </p>
-  <p>
-    pan <span id="pan-velocity">{{ panel.state.panVelocity.toFixed(1) }}</span>°/s；
-    tilt <span id="tilt-velocity">{{ panel.state.tiltVelocity.toFixed(1) }}</span>°/s；
-    控制频率 <span id="control-rate">{{ panel.state.controlRate.toFixed(1) }}</span>Hz；
-    检测 <span id="detection-count">{{ panel.state.detectionsReceived }}/{{ panel.state.detectionsAccepted }}</span>（接收/接纳）
-  </p>
+  <p>本地模式选择：<span id="mode-selection">{{ panel.state.mode || "未选择" }}</span></p>
+  <p id="control-command-status" role="status">{{ panel.state.status }}</p>
   <div class="mode-row">
     <button id="mode-auto" type="button" :disabled="!panel.state.connected"
       :class="{ active: panel.state.mode === 'AUTO' }" @click="panel.requestMode('auto')">AUTO</button>

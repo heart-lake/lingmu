@@ -1,229 +1,68 @@
 #include "control_context.h"
-#include "dds_detection_subscriber.h"
-#include "gimbal.h"
-#include "peer_connection.h"
-#include "signaling_server.h"
+#include "detection_buffer.h"
+#include "manual_control_command.h"
 
-#include <chrono>
-#include <cstdlib>
-#include <cstdint>
-#include <spdlog/spdlog.h>
+#include <iostream>
 #include <stdexcept>
-#include <string>
-#include <thread>
-#include <unistd.h>
-#include <utility>
 
-namespace {
+namespace lingmu {
 
-using namespace std::chrono_literals;
-using lingmu::controller::ControlCommandType;
-using lingmu::controller::ControlContext;
-using lingmu::controller::Gimbal;
-using Mode = lingmu::controller::ControlStrategy::Mode;
-using lingmu::controller::PeerMessage;
-
-void expect(bool condition, const char* message) {
-    if (!condition)
+static void require_context(bool value, const char* message) {
+    if (!value)
         throw std::runtime_error(message);
 }
 
-std::int64_t now_us() {
-    return lingmu::controller::to_microseconds(lingmu::controller::monotonic_time());
-}
+static void controller_context_test() {
+    ControlContext context({{0.1, 0, 10}, {0.1, 0, 20}, 100000, 50000});
+    require_context(context.mode() == ControlMode::Auto, "starts in AUTO");
+    ManualControlCommandBuffer commands;
+    commands.publish(parse_control_command(R"({"type":"mode","mode":"manual"})", 100));
+    commands.publish(parse_control_command(R"({"type":"stop"})", 101));
+    commands.publish(parse_control_command(R"({"type":"manual","pan_deg_s":7,"tilt_deg_s":-30})", 102));
+    while (const auto command = commands.take())
+        context.apply_command(*command, 200);
+    auto velocity = context.execute(200);
+    require_context(velocity.pan_deg_s == 7 && velocity.tilt_deg_s == -20,
+                    "FIFO stop then manual resumes and clamps at axis limits");
+    require_context(context.execute(50102).pan_deg_s == 0, "manual input expires at timeout");
+    context.apply_command(parse_control_command(R"({"type":"stop"})", 201), 201);
+    require_context(context.execute(202).pan_deg_s == 0, "later STOP takes effect");
 
-lingmu::controller::GimbalConfig missing_device_config() {
-    const auto path = "/tmp/lingmu-controller-context-no-uart-" +
-        std::to_string(::getpid());
-    expect(::access(path.c_str(), F_OK) != 0,
-           "context test requires a nonexistent UART path");
-    return {path, 115200, 300000, 100000};
-}
+    context.reset_inputs(300);
+    context.apply_command(parse_control_command(R"({"type":"mode","mode":"auto"})", 250), 350);
+    context.apply_command(parse_control_command(R"({"type":"mode","mode":"manual"})", 251), 350);
+    context.apply_command(parse_control_command(R"({"type":"manual","pan_deg_s":7,"tilt_deg_s":1})", 252), 350);
+    require_context(context.execute(350).pan_deg_s == 0,
+                    "queued mode changes cannot revive inputs older than initial link readiness");
 
-struct Fixture {
-    Gimbal& gimbal;
-    lingmu::common::SignalingServer signaling;
-    lingmu::controller::PeerConnection peer;
-    lingmu::controller::DDSDetectionSubscriber subscriber;
-    ControlContext context;
+    for (std::int64_t i = 0; i < 20; ++i)
+        commands.publish(parse_control_command(R"({"type":"stop"})", i));
+    require_context(commands.size() == 16 && commands.take()->received_us == 4,
+                    "command buffer drops oldest and has no STOP priority");
 
-    Fixture()
-        : gimbal(Gimbal::instance(missing_device_config())),
-          context(gimbal, signaling, peer, subscriber) {}
-
-    ~Fixture() {
-        gimbal.shutdown();
+    context.apply_command(parse_control_command(R"({"type":"mode","mode":"auto"})", 1000), 1000);
+    DetectionBuffer detections;
+    detections.publish({1, 1001, 100, 100, "person", {{60, 40, 80, 60, 0.9F}}});
+    detections.publish({2, 1002, 100, 100, "person", {}});
+    std::uint64_t count = 0;
+    while (const auto detection = detections.take()) {
+        context.consume_detection(*detection, 1003);
+        ++count;
+        if (count == 1)
+            require_context(context.execute(1003).pan_deg_s == 2, "first FIFO detection reaches AUTO");
     }
-
-    void reset() {
-        context.peer_messages.clear();
-        context.signaling_messages.clear();
-        context.commands.clear();
-        context.manual_inputs.clear();
-        context.stop_active.store(false);
-        context.status.mode.store(Mode::Auto);
-    }
-};
-
-void check_mode_and_stop_order(Fixture& fixture) {
-    fixture.reset();
-    auto& context = fixture.context;
-    context.on_control_message(R"({"type":"mode","mode":"auto"})");
-    context.on_control_message(R"({"type":"stop"})");
-    expect(!context.commands.take(),
-           "Listener parsed mode/stop before the main thread consumed them");
-    context.consume_message();
-    auto command = context.commands.take();
-    expect(command && command->type == ControlCommandType::Stop,
-           "mode followed by stop did not retain the stop command");
-    expect(!context.commands.take(),
-           "an old mode remained after a newer stop and would resume control");
-
-    fixture.reset();
-    context.on_control_message(R"({"type":"stop"})");
-    context.on_control_message(R"({"type":"mode","mode":"manual"})");
-    context.consume_message();
-    command = context.commands.take();
-    expect(command && command->type == ControlCommandType::Stop,
-           "stop followed by a new mode lost its stop command");
-    command = context.commands.take();
-    expect(command && command->type == ControlCommandType::SetMode &&
-               command->mode == Mode::Manual,
-           "a newer explicit mode request did not follow the stop");
-    expect(!context.commands.take(),
-           "mode/stop ordering produced an extra command");
+    require_context(count == 2 && context.execute(1003).pan_deg_s == 0,
+                    "empty next detection clears previous target");
 }
 
-void check_peer_receive_overflow(Fixture& fixture) {
-    fixture.reset();
-    auto& context = fixture.context;
-    context.manual_inputs.submit(5, 6, now_us());
-    context.commands.request_mode(Mode::Auto);
-
-    // 旧模式与手动输入占满缓冲，第 65 条停止消息无法入队。
-    for (std::size_t index = 0; index < 64; ++index) {
-        if (index % 16 == 0)
-            context.on_control_message(R"({"type":"mode","mode":"auto"})");
-        else
-            context.on_control_message(
-                R"({"type":"manual","pan_deg_s":20,"tilt_deg_s":-10})");
-    }
-    expect(!context.stop_active.load(),
-           "the peer receive queue overflowed before its documented capacity");
-    context.on_control_message(R"({"type":"stop"})");
-    expect(context.stop_active.load(),
-           "peer receive overflow did not immediately request a stop");
-
-    context.consume_message();
-    expect(context.stop_active.load(),
-           "old queued control messages cleared the overflow stop");
-    expect(!context.manual_inputs.latest(),
-           "peer overflow retained a manual input that could be replayed");
-    expect(!context.peer_messages.take(),
-           "peer overflow left old control messages in the receive buffer");
-    const auto command = context.commands.take();
-    expect(command && command->type == ControlCommandType::Stop,
-           "peer overflow did not leave a stop for the main thread");
-    expect(!context.commands.take(),
-           "peer overflow left an old mode capable of overriding the stop");
-
-    context.consume_message();
-    expect(context.stop_active.load() && !context.manual_inputs.latest() &&
-               !context.commands.take(),
-           "a later receive cycle replayed pre-overflow control state");
-}
-
-void check_control_buffer_and_receive_time(Fixture& fixture) {
-    fixture.reset();
-    auto& context = fixture.context;
-    const std::string text =
-        R"({"type":"manual","pan_deg_s":12,"tilt_deg_s":-3})";
-    context.stop_active.store(true);
-    const auto before = now_us();
-    context.on_control_message(text);
-    const auto after = now_us();
-    expect(context.stop_active.load() && !context.manual_inputs.latest(),
-           "control Listener parsed manual input before buffering it");
-
-    auto queued = context.peer_messages.take();
-    expect(queued && queued->type == PeerMessage::Type::Control &&
-               queued->text == text,
-           "control Listener did not buffer the original text");
-    const auto received_us = queued->received_us;
-    expect(received_us >= before && received_us <= after,
-           "control Listener did not timestamp the original receive event");
-    expect(context.peer_messages.publish(std::move(*queued)),
-           "could not restore the buffered control message");
-    std::this_thread::sleep_for(25ms);
-    const auto consumed_us = now_us();
-    context.consume_message();
-
-    const auto input = context.manual_inputs.latest();
-    expect(input && input->pan_deg_s == 12 && input->tilt_deg_s == -3 &&
-               !context.stop_active.load(),
-           "main-thread consumption did not apply the buffered manual input");
-    expect(input->received_us == received_us && input->received_us < consumed_us,
-           "consuming delayed control input refreshed its original receive time");
-}
-
-lingmu::DetectionResult detection(std::uint64_t frame_id) {
-    lingmu::DetectionResult result;
-    result.frame_id(frame_id);
-    result.capture_timestamp_us(now_us());
-    result.image_width(640);
-    result.image_height(480);
-    result.target("person");
-    return result;
-}
-
-void check_detection_forwarding_retains_latest(Fixture& fixture) {
-    fixture.reset();
-    auto& context = fixture.context;
-    const auto received = context.status.detections_received.load();
-    context.on_detection(detection(101));
-    context.on_detection(detection(102));
-    expect(context.status.detections_received.load() == received + 2,
-           "detection Listener did not count received messages");
-    const auto before = context.detections.latest();
-    expect(before && before->frame_id() == 102,
-           "detection buffer did not retain the latest received frame");
-
-    context.consume_message();
-    expect(!context.detections.take_pending(),
-           "detection forwarding did not consume its pending notification");
-    const auto after = context.detections.latest();
-    expect(after && after->frame_id() == 102,
-           "detection forwarding consumed the frame needed by AUTO control");
-
-    context.on_detection(detection(103));
-    const auto pending = context.detections.take_pending();
-    expect(pending && pending->frame_id() == 103,
-           "a newer detection was not available to the forwarding consumer");
-    expect(!context.detections.take_pending(),
-           "detection forwarding repeated an already consumed notification");
-    const auto latest = context.detections.latest();
-    expect(latest && latest->frame_id() == 103,
-           "taking a pending detection removed the latest control frame");
-}
-
-}  // namespace
+}  // namespace lingmu
 
 int main() {
     try {
-        const auto configuration =
-            "<CycloneDDS><Domain><Discovery><Tag>lingmu-controller-context-test-" +
-            std::to_string(::getpid()) + "</Tag></Discovery></Domain></CycloneDDS>";
-        expect(::setenv("CYCLONEDDS_URI", configuration.c_str(), 1) == 0,
-               "isolate context test DDS discovery");
-        Fixture fixture;
-        check_mode_and_stop_order(fixture);
-        check_peer_receive_overflow(fixture);
-        check_control_buffer_and_receive_time(fixture);
-        check_detection_forwarding_retains_latest(fixture);
-        spdlog::info("controller context: receive buffer and stop regressions passed");
+        lingmu::controller_context_test();
         return 0;
     } catch (const std::exception& error) {
-        spdlog::error("controller context: {}", error.what());
+        std::cerr << error.what() << '\n';
         return 1;
     }
 }

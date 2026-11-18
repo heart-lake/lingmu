@@ -1,42 +1,33 @@
 import { reactive } from "vue";
 import { connectSignaling, sendSignal } from "./signaling.js";
 import { createControlPanel } from "./control.js";
-import { createDetectionOverlay } from "./detection_overlay.js";
 import { createTuningPanel } from "./tuning.js";
 import { createClockSync } from "./clock_sync.js";
 import { createVideoLatency } from "./video_latency.js";
+import { createPerformanceMonitor } from "./performance_monitor.js";
 
 // Vue 只追踪显示状态；连接、媒体轨道和 DOM 元素保留为原生对象。
 export function createConsoleSession() {
   const state = reactive({
-    video: { status: "未创建", offer: "", answer: "", disabled: false },
-    controller: { status: "未创建", offer: "", answer: "", disabled: false },
+    connection: { status: "未创建", offer: "", answer: "", disabled: false },
     videoState: "未接收视频",
     videoStats: "等待视频帧",
     controlState: "未建立",
     output: ""
   });
 
-  function connection(role) {
-    return {
-      role, view: state[role], requestSent: false, offerReceived: false,
-      stopped: false, pc: null, socket: null, cancelIceGathering: null,
-      channel: null, timingChannel: null, receivedTrack: null
-    };
-  }
-
-  const connections = {
-    video: connection("video"),
-    controller: connection("controller")
+  const connection = {
+    view: state.connection, requestSent: false, offerReceived: false,
+    stopped: false, pc: null, socket: null, cancelIceGathering: null,
+    controlChannel: null, timeChannel: null, performanceChannel: null, receivedTrack: null
   };
   let video = null;
-  let detectionOverlay = null;
   let mounted = false;
   let eventTarget = null;
   let visibilityTarget = null;
 
   function sendControlText(text) {
-    const channel = connections.controller.channel;
+    const channel = connection.controlChannel;
     if (!channel || channel.readyState !== "open")
       return false;
 
@@ -51,9 +42,13 @@ export function createConsoleSession() {
 
   const controlPanel = createControlPanel({ send: sendControlText });
   const tuningPanel = createTuningPanel({ send: sendControlText });
+  const performanceMonitor = createPerformanceMonitor();
   const clockSync = createClockSync({
+    onAnchor(data) {
+      videoLatency.acceptAnchor(data);
+    },
     onFailure(message) {
-      closePeerConnection(connections.video, "failed");
+      closePeerConnection(connection, "failed");
       state.videoState = message;
       show(message);
     }
@@ -112,7 +107,7 @@ export function createConsoleSession() {
       let lastUpdate = 0;
 
       function onFrame(now, metadata) {
-        if (connections.video.pc !== pc || videoTrack !== track)
+        if (connection.pc !== pc || videoTrack !== track)
           return;
 
         videoFrameCallback = null;
@@ -135,7 +130,7 @@ export function createConsoleSession() {
     } else if (typeof video.getVideoPlaybackQuality === "function") {
       videoLatency.setUnsupported();
       videoStatsTimer = setInterval(() => {
-        if (connections.video.pc !== pc || videoTrack !== track)
+        if (connection.pc !== pc || videoTrack !== track)
           return;
 
         const frames = video.getVideoPlaybackQuality().totalVideoFrames;
@@ -149,7 +144,7 @@ export function createConsoleSession() {
 
   function playVideo(pc, track) {
     video.play().catch((error) => {
-      if (connections.video.pc !== pc || videoTrack !== track || pageClosing)
+      if (connection.pc !== pc || videoTrack !== track || pageClosing)
         return;
 
       state.videoState = "播放未开始，请点击视频中的播放按钮";
@@ -158,18 +153,18 @@ export function createConsoleSession() {
   }
 
   function receiveVideoTrack(pc, event) {
-    if (connections.video.pc !== pc || pageClosing || event.track.kind !== "video")
+    if (connection.pc !== pc || pageClosing || event.track.kind !== "video")
       return;
 
     // 一次连接只有一条视频时间轴，不能将旧锚点用于新的媒体源。
-    if (connections.video.receivedTrack) {
-      if (connections.video.receivedTrack !== event.track) {
-        closePeerConnection(connections.video, "failed");
+    if (connection.receivedTrack) {
+      if (connection.receivedTrack !== event.track) {
+        closePeerConnection(connection, "failed");
         state.videoState = "视频源已变化，请重新建立连接";
       }
       return;
     }
-    connections.video.receivedTrack = event.track;
+    connection.receivedTrack = event.track;
     clearVideo();
     const track = event.track;
     videoTrack = track;
@@ -231,34 +226,25 @@ export function createConsoleSession() {
     const pc = connection.pc;
     connection.pc = null;
     connection.receivedTrack = null;
-    if (connection.role === "video") {
-      clockSync.detach();
-      videoLatency.reset();
+    clockSync.detach();
+    videoLatency.reset();
+    performanceMonitor.setConnected(false);
+    performanceMonitor.setTransportAvailable(false);
+    for (const key of ["controlChannel", "timeChannel", "performanceChannel"]) {
+      const channel = connection[key];
+      connection[key] = null;
+      if (!channel)
+        continue;
+      channel.onopen = null;
+      channel.onclose = null;
+      channel.onerror = null;
+      channel.onmessage = null;
+      channel.close();
     }
-    if (connection.timingChannel) {
-      connection.timingChannel.onmessage = null;
-      connection.timingChannel.onclose = null;
-      connection.timingChannel.onerror = null;
-      connection.timingChannel.close();
-      connection.timingChannel = null;
-    }
-    if (connection.channel) {
-      connection.channel.onopen = null;
-      connection.channel.onclose = null;
-      connection.channel.onerror = null;
-      connection.channel.onmessage = null;
-      connection.channel.close();
-      connection.channel = null;
-    }
-
-    if (connection.role === "video")
-      clearVideo();
-    else {
-      state.controlState = "未建立";
-      controlPanel.setConnected(false);
-      tuningPanel.setConnected(false);
-      detectionOverlay?.clear();
-    }
+    clearVideo();
+    state.controlState = "未建立";
+    controlPanel.setConnected(false);
+    tuningPanel.setConnected(false);
 
     if (connection.requestSent)
       connection.view.status = status;
@@ -268,18 +254,15 @@ export function createConsoleSession() {
       pc.ontrack = null;
       pc.ondatachannel = null;
       pc.close();
-      if (connection.role === "video")
-        state.videoState = "视频连接已" + (status === "failed" ? "失败" : "关闭");
+      state.videoState = "连接已" + (status === "failed" ? "失败" : "关闭");
     }
 
     closeSignaling(connection);
   }
 
   function closeConnections() {
-    for (const connection of Object.values(connections)) {
-      connection.view.disabled = true;
-      closePeerConnection(connection);
-    }
+    connection.view.disabled = true;
+    closePeerConnection(connection);
   }
 
   function requireActiveConnection(connection, pc) {
@@ -327,95 +310,62 @@ export function createConsoleSession() {
     });
   }
 
-  function receiveVideoChannel(connection, pc, event) {
+  function receiveChannel(pc, event) {
     const channel = event.channel;
     if (connection.pc !== pc || pageClosing) {
       channel.close();
       return;
     }
-
-    if (channel.label === "video_timing" && !connection.timingChannel) {
-      connection.timingChannel = channel;
-      channel.binaryType = "arraybuffer";
-      const active = () => !pageClosing && connection.pc === pc && connection.timingChannel === channel;
-      channel.onmessage = event => {
+    if (channel.label === "性能监控" && !connection.performanceChannel) {
+      connection.performanceChannel = channel;
+      const active = () => connection.pc === pc && connection.performanceChannel === channel && !pageClosing;
+      const update = () => {
+        if (!active())
+          return;
+        performanceMonitor.setTransportAvailable(pc.connectionState === "connected");
+        performanceMonitor.setConnected(channel.readyState === "open");
+      };
+      channel.onopen = update;
+      channel.onclose = () => {
         if (active())
-          videoLatency.acceptAnchor(event.data);
+          performanceMonitor.setConnected(false);
       };
-      const closed = () => {
-        if (active() && !videoLatency.state.anchorReady)
-          videoLatency.suspend("视频时间信息未收到，延迟暂不可用");
+      channel.onerror = channel.onclose;
+      channel.onmessage = event => {
+        if (active() && channel.readyState === "open")
+          performanceMonitor.accept(event.data);
       };
-      channel.onclose = closed;
-      channel.onerror = closed;
+      update();
       return;
     }
-    if (channel.label !== "time_sync" || connection.channel) {
+    if (channel.label === "time_sync" && !connection.timeChannel) {
+      connection.timeChannel = channel;
+      clockSync.setTransportAvailable(pc.connectionState === "connected");
+      clockSync.attach(channel);
+      return;
+    }
+    if (channel.label !== "control" || connection.controlChannel) {
       channel.close();
       return;
     }
-
-    connection.channel = channel;
-    clockSync.setTransportAvailable(pc.connectionState === "connected");
-    clockSync.attach(channel);
-  }
-
-  function receiveControlChannel(connection, pc, event) {
-    const channel = event.channel;
-    if (connection.pc !== pc || pageClosing || channel.label !== "control" || connection.channel) {
-      channel.close();
-      return;
-    }
-
-    connection.channel = channel;
+    connection.controlChannel = channel;
     const update = () => {
-      if (connection.pc !== pc || connection.channel !== channel || pageClosing)
+      if (connection.pc !== pc || connection.controlChannel !== channel || pageClosing)
         return;
-
       state.controlState = channel.readyState;
       const open = channel.readyState === "open";
       controlPanel.setConnected(open);
       tuningPanel.setConnected(open);
-      if (!open)
-        detectionOverlay?.clear();
     };
     channel.onopen = update;
     channel.onclose = update;
-    channel.onmessage = (event) => {
-      if (connection.pc === pc && connection.channel === channel && !pageClosing)
-        handleControlMessage(String(event.data));
-    };
     channel.onerror = () => {
-      if (connection.pc === pc && connection.channel === channel) {
-        state.controlState = "error";
-        controlPanel.setConnected(false);
-        tuningPanel.setConnected(false);
-        detectionOverlay?.clear();
-        show("controller control 通道发生错误");
-      }
+      if (connection.pc !== pc || connection.controlChannel !== channel || pageClosing)
+        return;
+      closePeerConnection(connection, "failed");
+      show("控制通道发生错误");
     };
     update();
-  }
-
-  function handleControlMessage(text) {
-    let message;
-    try {
-      message = JSON.parse(text);
-    } catch {
-      show("忽略无法解析的 control 消息");
-      return;
-    }
-    if (!message || typeof message !== "object" || Array.isArray(message))
-      return;
-
-    if (message.type === "status")
-      controlPanel.applyStatus(message);
-    else if (message.type === "detection")
-      detectionOverlay?.draw(message);
-    else if (message.type === "parameters")
-      tuningPanel.applyParameters(message);
-    else
-      show("收到未知 control 消息类型：" + message.type);
   }
 
   async function answerOffer(connection, payload) {
@@ -428,22 +378,19 @@ export function createConsoleSession() {
         return;
 
       connection.view.status = pc.connectionState;
-      show(connection.role + " WebRTC 连接状态：" + pc.connectionState);
-      if (connection.role === "video")
-        clockSync.setTransportAvailable(pc.connectionState === "connected");
+      show("WebRTC 连接状态：" + pc.connectionState);
+      performanceMonitor.setTransportAvailable(pc.connectionState === "connected");
+      clockSync.setTransportAvailable(pc.connectionState === "connected");
       if (connection.pc !== pc)
         return;
 
-      if (connection.role === "video" && pc.connectionState !== "connected")
+      if (pc.connectionState !== "connected")
         videoLatency.suspend("视频连接中断，等待恢复");
       if (pc.connectionState === "failed" || pc.connectionState === "closed")
         closePeerConnection(connection, pc.connectionState);
     };
-    if (connection.role === "video") {
-      pc.ontrack = (event) => receiveVideoTrack(pc, event);
-      pc.ondatachannel = (event) => receiveVideoChannel(connection, pc, event);
-    } else
-      pc.ondatachannel = (event) => receiveControlChannel(connection, pc, event);
+    pc.ontrack = event => receiveVideoTrack(pc, event);
+    pc.ondatachannel = event => receiveChannel(pc, event);
 
     await pc.setRemoteDescription(payload);
     requireActiveConnection(connection, pc);
@@ -460,7 +407,7 @@ export function createConsoleSession() {
 
     sendSignal(connection.socket, { type: "answer", sdp: description.sdp });
     connection.view.answer = description.sdp;
-    show("已向 " + connection.role + " 发送包含完整 ICE 候选的 answer，等待 WebRTC 连接建立");
+    show("已发送包含完整 ICE 候选的 answer，等待 WebRTC 连接建立");
   }
 
   async function receiveMessage(connection, text) {
@@ -476,18 +423,18 @@ export function createConsoleSession() {
       if (message.type !== "offer")
         throw new Error("预期收到 offer");
       if (!connection.requestSent || connection.stopped)
-        throw new Error("offer 与当前 " + connection.role + " 请求不匹配");
+        throw new Error("offer 与当前请求不匹配");
       if (typeof message.sdp !== "string" || !message.sdp.trim())
         throw new Error("offer 必须包含 SDP 文本");
 
       if (connection.offerReceived) {
-        show("忽略重复的 " + connection.role + " offer");
+        show("忽略重复的 offer");
         return;
       }
 
       connection.offerReceived = true;
       connection.view.offer = message.sdp;
-      show("已收到 " + connection.role + " 的 offer，正在生成 answer");
+      show("已收到 offer，正在生成 answer");
       await answerOffer(connection, message);
     } catch (error) {
       if (pageClosing || connection.stopped)
@@ -506,7 +453,7 @@ export function createConsoleSession() {
 
     connection.socket = null;
     if (!pageClosing)
-      show(connection.role + " 信令连接已断开");
+      show("信令连接已断开");
     closePeerConnection(connection, "failed");
   }
 
@@ -514,34 +461,34 @@ export function createConsoleSession() {
     if (!mounted || pageClosing || connection.requestSent || connection.view.disabled)
       return;
 
-    // 每个身份在一次页面连接中只请求一次，两条直连信令可以同时协商。
+    // 一个页面会话只建立一次连接，视频与三个 DataChannel 共用此连接。
     connection.requestSent = true;
     connection.view.disabled = true;
     try {
-      connection.socket = connectSignaling(connection.role, {
+      connection.socket = connectSignaling({
         onOpen: () => {
           if (pageClosing || connection.stopped || !connection.socket)
             return;
 
-          show("已连接 " + connection.role + " 信令端点");
+          show("已连接信令端点");
           try {
             sendSignal(connection.socket, { type: "request" });
-            show("已请求 " + connection.role + "，等待 offer");
+            show("已请求连接，等待 offer");
           } catch (error) {
             closePeerConnection(connection, "failed");
-            show("发送 " + connection.role + " 请求失败：" + error.message);
+            show("发送连接请求失败：" + error.message);
           }
         },
         onMessage: (text) => receiveMessage(connection, text),
         onClose: () => handleSignalingClose(connection),
         onError: () => {
           if (!pageClosing)
-            show(connection.role + " 信令连接发生错误");
+            show("信令连接发生错误");
         }
       });
     } catch (error) {
       closePeerConnection(connection, "failed");
-      show("创建 " + connection.role + " 信令连接失败：" + error.message);
+      show("创建信令连接失败：" + error.message);
     }
   }
 
@@ -551,26 +498,26 @@ export function createConsoleSession() {
       videoLatency.suspend("页面已隐藏，暂停统计");
   }
 
-  function mount(videoElement, canvasElement, target = window) {
+  function mount(videoElement, target = window) {
     if (mounted || pageClosing)
       return;
 
     video = videoElement;
-    detectionOverlay = createDetectionOverlay(canvasElement);
     eventTarget = target;
     visibilityTarget = target.document || null;
     visibilityTarget?.addEventListener("visibilitychange", updateVisibility);
     updateVisibility();
-    videoLatencyTimer = setInterval(() => videoLatency.tick(), 250);
+    videoLatencyTimer = setInterval(() => {
+      videoLatency.tick();
+      performanceMonitor.tick();
+    }, 250);
     controlPanel.mount(target);
     target.addEventListener("pagehide", dispose);
     mounted = true;
   }
 
-  function connect(role) {
-    if (!Object.hasOwn(connections, role))
-      throw new Error("不支持的连接身份：" + role);
-    requestConnection(connections[role]);
+  function connect() {
+    requestConnection(connection);
   }
 
   function dispose() {
@@ -584,6 +531,7 @@ export function createConsoleSession() {
     tuningPanel.dispose();
     clockSync.dispose();
     videoLatency.dispose();
+    performanceMonitor.dispose();
     clearInterval(videoLatencyTimer);
     videoLatencyTimer = null;
     visibilityTarget?.removeEventListener("visibilitychange", updateVisibility);
@@ -591,9 +539,9 @@ export function createConsoleSession() {
     eventTarget?.removeEventListener("pagehide", dispose);
     eventTarget = null;
     mounted = false;
-    detectionOverlay = null;
     video = null;
   }
 
-  return { state, controlPanel, tuningPanel, clockSync, videoLatency, mount, connect, dispose };
+  return { state, controlPanel, tuningPanel, clockSync, videoLatency, performanceMonitor,
+    mount, connect, dispose };
 }
