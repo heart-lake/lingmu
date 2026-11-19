@@ -12,14 +12,6 @@
 
 namespace lingmu {
 
-void CaptureSettings::log_info() const {
-    spdlog::info("Camera configured: {}x{} YUYV, bytes_per_line={}, image_size={}, "
-                 "frame_interval={}/{} s, configured_fps={}",
-                 format.width, format.height, format.bytesperline, format.sizeimage,
-                 frame_interval.numerator, frame_interval.denominator,
-                 frame_interval.denominator / frame_interval.numerator);
-}
-
 Camera::Camera(const std::string& device)
     : fd_(::open(device.c_str(), O_RDWR | O_NONBLOCK | O_CLOEXEC)) {
     if (fd_ < 0)
@@ -36,25 +28,7 @@ Camera::~Camera() {
     ::close(fd_);
 }
 
-v4l2_capability Camera::query_capabilities() const {
-    v4l2_capability capability{};
-    if (::ioctl(fd_, VIDIOC_QUERYCAP, &capability) < 0)
-        throw std::system_error(errno, std::generic_category(), "VIDIOC_QUERYCAP");
-    const auto required = V4L2_CAP_VIDEO_CAPTURE | V4L2_CAP_STREAMING;
-    if ((capability.device_caps & required) != required)
-        throw std::runtime_error("camera must support single-planar video capture and streaming I/O");
-    return capability;
-}
-
-void Camera::log_capabilities(const v4l2_capability& capability) const {
-    // V4L2 用字节数组保存名称，按字符文本传给格式化接口。
-    spdlog::info("Camera driver: {}, card={}",
-                 reinterpret_cast<const char*>(capability.driver),
-                 reinterpret_cast<const char*>(capability.card));
-    spdlog::info("Camera capabilities: single-planar video capture, streaming I/O");
-}
-
-CaptureSettings Camera::configure(const VideoSettings& config) {
+void Camera::apply(const VideoSettings& config) {
     v4l2_format format{};
     format.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     format.fmt.pix.width = config.width;
@@ -81,10 +55,9 @@ CaptureSettings Camera::configure(const VideoSettings& config) {
         std::uint64_t(interval.numerator) * config.fps != interval.denominator)
         throw std::runtime_error("camera did not accept the requested frame interval");
     minimum_frame_size_ = static_cast<std::size_t>(frame_bytes);
-    return {pixel, interval};
-}
 
-void Camera::prepare_buffers(std::uint32_t count) {
+    // VIDIOC_REQBUFS
+    int count = config.buffers;
     v4l2_requestbuffers buffers{};
     buffers.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     buffers.memory = V4L2_MEMORY_MMAP;

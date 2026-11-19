@@ -12,9 +12,7 @@ namespace lingmu {
 void run_capture(CamFramePool& frames, Runtime& runtime) {
     const auto& settings = Config::instance().video();
     Camera camera(settings.device);
-    camera.log_capabilities(camera.query_capabilities());
-    camera.configure(settings).log_info();
-    camera.prepare_buffers(settings.buffers);
+    camera.apply(settings);
     RGAUnit rga(settings.width, settings.height, settings.rotation);
     camera.start();
     std::uint64_t frame_id = 0;
