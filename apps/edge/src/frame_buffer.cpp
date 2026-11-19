@@ -26,8 +26,8 @@ static constexpr std::uint32_t kPosition = kRetreat - 1;
 static constexpr std::uint32_t kClosed = std::uint32_t{1} << 31;
 static constexpr std::uint32_t kSelecting = std::uint32_t{1} << 31; // 仅用于读游标。
 // 模数是槽位数的整数倍，避免游标回绕时物理槽位不连续。
-static constexpr std::uint32_t kCursorModulus = kRetreat / FrameBuffer::capacity * FrameBuffer::capacity;
-static_assert(kCursorModulus > FrameBuffer::capacity);
+static constexpr std::uint32_t kCursorModulus = kRetreat / CamFramePool::capacity * CamFramePool::capacity;
+static_assert(kCursorModulus > CamFramePool::capacity);
 
 static constexpr std::uint32_t next_cursor(std::uint32_t cursor) noexcept {
     return cursor + 1 == kCursorModulus ? 0 : cursor + 1;
@@ -43,8 +43,8 @@ static constexpr std::uint32_t cursor_distance(std::uint32_t write, std::uint32_
 
 static_assert(next_cursor(kCursorModulus - 1) == 0);
 static_assert(previous_cursor(0) == kCursorModulus - 1);
-static_assert((kCursorModulus - 1) % FrameBuffer::capacity == FrameBuffer::capacity - 1);
-static_assert(cursor_distance(0, kCursorModulus - FrameBuffer::capacity) == FrameBuffer::capacity);
+static_assert((kCursorModulus - 1) % CamFramePool::capacity == CamFramePool::capacity - 1);
+static_assert(cursor_distance(0, kCursorModulus - CamFramePool::capacity) == CamFramePool::capacity);
 static_assert(cursor_distance(1, kCursorModulus - 1) == 2);
 
 // futex只负责休眠和唤醒。三个原子使用顺序一致性，确保竞争槽位时双方不会漏看对方的标志。
@@ -60,7 +60,7 @@ static void wake_readers(std::atomic<std::uint32_t>& write) noexcept {
             FUTEX_WAKE_PRIVATE, INT_MAX, nullptr, nullptr, 0);
 }
 
-FrameBuffer::FrameBuffer(std::uint32_t width, std::uint32_t height) {
+CamFramePool::CamFramePool(std::uint32_t width, std::uint32_t height) {
     const auto bytes = std::uint64_t(width) * height * 2;
     if (width == 0 || height == 0 || width % 2 != 0 ||
         width > std::numeric_limits<std::uint32_t>::max() / 2 ||
@@ -76,13 +76,13 @@ FrameBuffer::FrameBuffer(std::uint32_t width, std::uint32_t height) {
 // 回退中的读者同时保护当前槽和前一个槽。
 static bool no_space(std::uint32_t write, std::uint32_t reader) noexcept {
     const auto read = reader & kPosition;
-    if (cursor_distance(write, read) >= FrameBuffer::capacity)
+    if (cursor_distance(write, read) >= CamFramePool::capacity)
         return true;
     return (reader & kRetreat) &&
-           cursor_distance(write, previous_cursor(read)) >= FrameBuffer::capacity;
+           cursor_distance(write, previous_cursor(read)) >= CamFramePool::capacity;
 }
 
-bool FrameBuffer::write(std::uint64_t frame_id, std::int64_t capture_timestamp_us,
+bool CamFramePool::write(std::uint64_t frame_id, std::int64_t capture_timestamp_us,
                         const std::uint8_t* pixels, std::size_t size) {
     auto position = write_.load();
     if (position & kClosed)
@@ -109,7 +109,7 @@ bool FrameBuffer::write(std::uint64_t frame_id, std::int64_t capture_timestamp_u
     return true;
 }
 
-bool FrameBuffer::increment_write() {
+bool CamFramePool::increment_write() {
     auto state = write_.load();
     if (state & kClosed)
         return false;
@@ -124,7 +124,7 @@ bool FrameBuffer::increment_write() {
     return true;
 }
 
-bool FrameBuffer::decrement_write() {
+bool CamFramePool::decrement_write() {
     auto position = write_.load();
     if (position & (kClosed | kAccess))
         return false;
@@ -149,7 +149,7 @@ bool FrameBuffer::decrement_write() {
     return retracted;
 }
 
-const Frame* FrameBuffer::read(FrameConsumer consumer, std::uint32_t max_behind_frames) {
+const Frame* CamFramePool::read(FrameConsumer consumer, std::uint32_t max_behind_frames) {
     if (consumer != FrameConsumer::Encoder && consumer != FrameConsumer::Detector)
         throw std::logic_error("unknown frame consumer");
     auto& cursor = consumer == FrameConsumer::Encoder ? encoder_read_ : detector_read_;
@@ -180,7 +180,7 @@ const Frame* FrameBuffer::read(FrameConsumer consumer, std::uint32_t max_behind_
     }
 }
 
-bool FrameBuffer::increment_read(std::atomic<std::uint32_t>& cursor) {
+bool CamFramePool::increment_read(std::atomic<std::uint32_t>& cursor) {
     const auto state = cursor.load();
     if (!(state & kAccess))
         throw std::logic_error("read a frame before incrementing the read cursor");
@@ -188,7 +188,7 @@ bool FrameBuffer::increment_read(std::atomic<std::uint32_t>& cursor) {
     return true;
 }
 
-bool FrameBuffer::decrement_read(std::atomic<std::uint32_t>& cursor) {
+bool CamFramePool::decrement_read(std::atomic<std::uint32_t>& cursor) {
     const auto position = cursor.load();
     if (position & kAccess)
         return false;
@@ -205,12 +205,12 @@ bool FrameBuffer::decrement_read(std::atomic<std::uint32_t>& cursor) {
     return retained;
 }
 
-bool FrameBuffer::increment_encoder_read() { return increment_read(encoder_read_); }
-bool FrameBuffer::decrement_encoder_read() { return decrement_read(encoder_read_); }
-bool FrameBuffer::increment_detector_read() { return increment_read(detector_read_); }
-bool FrameBuffer::decrement_detector_read() { return decrement_read(detector_read_); }
+bool CamFramePool::increment_encoder_read() { return increment_read(encoder_read_); }
+bool CamFramePool::decrement_encoder_read() { return decrement_read(encoder_read_); }
+bool CamFramePool::increment_detector_read() { return increment_read(detector_read_); }
+bool CamFramePool::decrement_detector_read() { return decrement_read(detector_read_); }
 
-std::size_t FrameBuffer::size() const {
+std::size_t CamFramePool::size() const {
     for (;;) {
         const auto before = write_.load() & kPosition;
         const auto encoder = encoder_read_.load() & kPosition;
@@ -226,7 +226,7 @@ std::size_t FrameBuffer::size() const {
     }
 }
 
-void FrameBuffer::close() noexcept {
+void CamFramePool::close() noexcept {
     write_.fetch_or(kClosed);
     wake_readers(write_);
 }

@@ -33,12 +33,12 @@ struct FrameSlot {
 
 // 单生产者、两个固定消费者，各自只能由一个线程操作；每个消费者最多持有一帧。
 // 固定300个预分配YUYV槽位，满时丢弃新帧，两个消费者独立读取。
-class FrameBuffer {
+class CamFramePool {
 public:
     static constexpr std::size_t capacity = 300;
-    FrameBuffer(std::uint32_t width, std::uint32_t height);
-    FrameBuffer(const FrameBuffer&) = delete;
-    FrameBuffer& operator=(const FrameBuffer&) = delete;
+    CamFramePool(std::uint32_t width, std::uint32_t height);
+    CamFramePool(const CamFramePool&) = delete;
+    CamFramePool& operator=(const CamFramePool&) = delete;
     // write只复制数据；满或关闭返回false。成功后由写线程调用increment_write发布。
     bool write(std::uint64_t frame_id, std::int64_t capture_timestamp_us,
                const std::uint8_t* pixels, std::size_t size);

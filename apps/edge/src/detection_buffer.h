@@ -5,6 +5,6 @@
 
 namespace lingmu {
 
-using DetectionBuffer = Buffer<DetectionResult>;
+using DetectionRetPool = Buffer<DetectionResult>;
 
 }  // namespace lingmu

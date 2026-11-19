@@ -9,8 +9,8 @@
 
 namespace lingmu {
 
-void run_server(RtpPacketBuffer& packets, ManualControlCommandBuffer& commands,
-                RtpTimeline& timeline, Runtime& runtime, const BufferMonitor& monitor) {
+void run_server(RtpPacketPool& packets, ManCtlCmdPool& commands,
+                RtpTimeline& timeline, Runtime& runtime, const PoolMonitor& monitor) {
     const auto events = std::make_shared<NetworkEvents>();
     try {
         PeerConnection peer(events, [&commands](const std::string& text, std::int64_t received_us) {
@@ -33,9 +33,9 @@ void run_server(RtpPacketBuffer& packets, ManualControlCommandBuffer& commands,
                 next_sample = now + std::chrono::milliseconds(100);
             }
             auto packet = packets.wait_for(std::chrono::milliseconds(1));
-            for (std::size_t i = 0; packet && i < RtpPacketBuffer::capacity; ++i) {
+            for (std::size_t i = 0; packet && i < RtpPacketPool::capacity; ++i) {
                 peer.consume_packet(std::move(*packet), timeline);
-                packet = i + 1 < RtpPacketBuffer::capacity ? packets.take() : std::nullopt;
+                packet = i + 1 < RtpPacketPool::capacity ? packets.take() : std::nullopt;
             }
             if (!runtime.stopping())
                 peer.tick(timeline);

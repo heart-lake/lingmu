@@ -6,7 +6,7 @@
 
 namespace lingmu {
 
-void run_server(RtpPacketBuffer& packets, ManualControlCommandBuffer& commands,
-                RtpTimeline& timeline, Runtime& runtime, const BufferMonitor& monitor);
+void run_server(RtpPacketPool& packets, ManCtlCmdPool& commands,
+                RtpTimeline& timeline, Runtime& runtime, const PoolMonitor& monitor);
 
 }  // namespace lingmu

@@ -20,7 +20,7 @@ struct RtpPacket {
     bool frame_start = false;
     bool frame_end = false;
 };
-using RtpPacketBuffer = Buffer<RtpPacket, 300>;
+using RtpPacketPool = Buffer<RtpPacket, 300>;
 
 struct RtpAnchor {
     std::uint32_t ssrc = kVideoSsrc;

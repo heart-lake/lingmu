@@ -4,6 +4,6 @@
 #include "runtime.h"
 
 namespace lingmu {
-void run_encoder(FrameBuffer& frames, RtpPacketBuffer& packets,
+void run_encoder(CamFramePool& frames, RtpPacketPool& packets,
                  RtpTimeline& timeline, Runtime& runtime);
 }  // namespace lingmu

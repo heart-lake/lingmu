@@ -12,7 +12,7 @@
 
 namespace lingmu {
 
-void run_inference(FrameBuffer& frames, DetectionBuffer& detection_buffer, Runtime& runtime) {
+void run_inference(CamFramePool& frames, DetectionRetPool& detection_buffer, Runtime& runtime) {
     spdlog::info("Detector starting");
     const auto& config = Config::instance().detector();
     YoloV8Postprocess postprocess(config.target, config.confidence_threshold,

@@ -28,7 +28,7 @@ static bool contains_keyframe(const std::uint8_t* data, std::size_t size) {
     return idr && sps && pps;
 }
 
-void run_encoder(FrameBuffer& frames, RtpPacketBuffer& packets,
+void run_encoder(CamFramePool& frames, RtpPacketPool& packets,
                  RtpTimeline& timeline, Runtime& runtime) {
     const auto& settings = Config::instance().video();
     MppEncoder encoder(settings);

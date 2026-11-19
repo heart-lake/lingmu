@@ -1,4 +1,4 @@
-#include "v4l2_capture.h"
+#include "camera.h"
 
 #include <cerrno>
 #include <fcntl.h>
@@ -20,13 +20,13 @@ void CaptureSettings::log_info() const {
                  frame_interval.denominator / frame_interval.numerator);
 }
 
-V4l2Capture::V4l2Capture(const std::string& device)
+Camera::Camera(const std::string& device)
     : fd_(::open(device.c_str(), O_RDWR | O_NONBLOCK | O_CLOEXEC)) {
     if (fd_ < 0)
         throw std::system_error(errno, std::generic_category(), "open " + device);
 }
 
-V4l2Capture::~V4l2Capture() {
+Camera::~Camera() {
     if (streaming_) {
         const int type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
         ::ioctl(fd_, VIDIOC_STREAMOFF, &type);
@@ -36,7 +36,7 @@ V4l2Capture::~V4l2Capture() {
     ::close(fd_);
 }
 
-v4l2_capability V4l2Capture::query_capabilities() const {
+v4l2_capability Camera::query_capabilities() const {
     v4l2_capability capability{};
     if (::ioctl(fd_, VIDIOC_QUERYCAP, &capability) < 0)
         throw std::system_error(errno, std::generic_category(), "VIDIOC_QUERYCAP");
@@ -46,7 +46,7 @@ v4l2_capability V4l2Capture::query_capabilities() const {
     return capability;
 }
 
-void V4l2Capture::log_capabilities(const v4l2_capability& capability) const {
+void Camera::log_capabilities(const v4l2_capability& capability) const {
     // V4L2 用字节数组保存名称，按字符文本传给格式化接口。
     spdlog::info("Camera driver: {}, card={}",
                  reinterpret_cast<const char*>(capability.driver),
@@ -54,7 +54,7 @@ void V4l2Capture::log_capabilities(const v4l2_capability& capability) const {
     spdlog::info("Camera capabilities: single-planar video capture, streaming I/O");
 }
 
-CaptureSettings V4l2Capture::configure(const VideoSettings& config) {
+CaptureSettings Camera::configure(const VideoSettings& config) {
     v4l2_format format{};
     format.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     format.fmt.pix.width = config.width;
@@ -84,7 +84,7 @@ CaptureSettings V4l2Capture::configure(const VideoSettings& config) {
     return {pixel, interval};
 }
 
-void V4l2Capture::prepare_buffers(std::uint32_t count) {
+void Camera::prepare_buffers(std::uint32_t count) {
     v4l2_requestbuffers buffers{};
     buffers.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     buffers.memory = V4L2_MEMORY_MMAP;
@@ -111,14 +111,14 @@ void V4l2Capture::prepare_buffers(std::uint32_t count) {
     }
 }
 
-void V4l2Capture::log_buffers() const {
+void Camera::log_buffers() const {
     spdlog::info("Camera buffers: mapped={}", buffers_.size());
     for (std::size_t index = 0; index < buffers_.size(); ++index)
         spdlog::debug("Camera buffer: index={}, length={}, address={}",
                       index, buffers_[index].length, buffers_[index].address);
 }
 
-void V4l2Capture::start() {
+void Camera::start() {
     for (std::uint32_t index = 0; index < buffers_.size(); ++index)
         queue_frame(index);
 
@@ -128,7 +128,7 @@ void V4l2Capture::start() {
     streaming_ = true;
 }
 
-v4l2_buffer V4l2Capture::dequeue_frame() {
+v4l2_buffer Camera::dequeue_frame() {
     pollfd descriptor{fd_, POLLIN, 0};
     const int result = ::poll(&descriptor, 1, 2000);
     if (result <= 0 || !(descriptor.revents & POLLIN) ||
@@ -148,11 +148,11 @@ v4l2_buffer V4l2Capture::dequeue_frame() {
     return buffer;
 }
 
-const std::uint8_t* V4l2Capture::frame_data(std::uint32_t index) const {
+const std::uint8_t* Camera::frame_data(std::uint32_t index) const {
     return static_cast<const std::uint8_t*>(buffers_[index].address);
 }
 
-void V4l2Capture::queue_frame(std::uint32_t index) {
+void Camera::queue_frame(std::uint32_t index) {
     v4l2_buffer buffer{};
     buffer.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     buffer.memory = V4L2_MEMORY_MMAP;
@@ -161,7 +161,7 @@ void V4l2Capture::queue_frame(std::uint32_t index) {
         throw std::system_error(errno, std::generic_category(), "VIDIOC_QBUF");
 }
 
-void V4l2Capture::log_frame(const v4l2_buffer& frame) const {
+void Camera::log_frame(const v4l2_buffer& frame) const {
     spdlog::debug("Captured frame: buffer_index={}, bytes_used={}, sequence={}",
                   frame.index, frame.bytesused, frame.sequence);
 }

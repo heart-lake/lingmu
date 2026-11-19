@@ -3,5 +3,5 @@
 #include "runtime.h"
 
 namespace lingmu {
-void run_capture(FrameBuffer& frames, Runtime& runtime);
+void run_capture(CamFramePool& frames, Runtime& runtime);
 }  // namespace lingmu

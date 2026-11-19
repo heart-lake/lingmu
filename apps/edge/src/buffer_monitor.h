@@ -10,11 +10,11 @@
 namespace lingmu {
 
 // 监控只读四个缓冲区；每个水位独立加锁采样，不占用或消费数据。
-struct BufferMonitor {
-    const FrameBuffer& frames;
-    const RtpPacketBuffer& rtp_packets;
-    const DetectionBuffer& detections;
-    const ManualControlCommandBuffer& manual_commands;
+struct PoolMonitor {
+    const CamFramePool& frames;
+    const RtpPacketPool& rtp_packets;
+    const DetectionRetPool& detections;
+    const ManCtlCmdPool& manual_commands;
 
     std::string sample(std::int64_t timestamp_us) const;
 };

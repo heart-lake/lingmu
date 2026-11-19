@@ -1,7 +1,7 @@
 #include "capture_module.h"
 #include "config.h"
 #include "rga_unit.h"
-#include "v4l2_capture.h"
+#include "camera.h"
 
 #include <limits>
 #include <spdlog/spdlog.h>
@@ -9,9 +9,9 @@
 
 namespace lingmu {
 
-void run_capture(FrameBuffer& frames, Runtime& runtime) {
+void run_capture(CamFramePool& frames, Runtime& runtime) {
     const auto& settings = Config::instance().video();
-    V4l2Capture camera(settings.device);
+    Camera camera(settings.device);
     camera.log_capabilities(camera.query_capabilities());
     camera.configure(settings).log_info();
     camera.prepare_buffers(settings.buffers);

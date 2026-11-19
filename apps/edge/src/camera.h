@@ -18,17 +18,15 @@ struct CaptureSettings {
 };
 
 // 持有设备和 MMAP 缓冲区，提供采集的启动、取帧和归还操作。
-struct MappedBuffer {
+struct CamFrameBuf {
     void* address;
     std::size_t length;
 };
 
-class V4l2Capture {
+class Camera {
 public:
-    explicit V4l2Capture(const std::string& device);
-    ~V4l2Capture();
-    V4l2Capture(const V4l2Capture&) = delete;
-    V4l2Capture& operator=(const V4l2Capture&) = delete;
+    explicit Camera(const std::string& device);
+    ~Camera();
 
     v4l2_capability query_capabilities() const;
     void log_capabilities(const v4l2_capability& capability) const;
@@ -42,9 +40,11 @@ public:
     void queue_frame(std::uint32_t index);
     void log_frame(const v4l2_buffer& frame) const;
 
+    Camera(const Camera&) = delete;
+    Camera& operator=(const Camera&) = delete;
 private:
     int fd_;
-    std::vector<MappedBuffer> buffers_;
+    std::vector<CamFrameBuf> buffers_;
     std::size_t minimum_frame_size_ = 0;
     bool streaming_ = false;
 };

@@ -4,5 +4,5 @@
 #include "runtime.h"
 
 namespace lingmu {
-void run_inference(FrameBuffer& frames, DetectionBuffer& detections, Runtime& runtime);
+void run_inference(CamFramePool& frames, DetectionRetPool& detections, Runtime& runtime);
 }  // namespace lingmu

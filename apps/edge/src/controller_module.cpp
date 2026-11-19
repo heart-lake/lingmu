@@ -10,7 +10,7 @@
 
 namespace lingmu {
 
-void run_control(DetectionBuffer& detections, ManualControlCommandBuffer& commands,
+void run_control(DetectionRetPool& detections, ManCtlCmdPool& commands,
                  Runtime& runtime) {
     auto& config = Config::instance();
     auto& gimbal = Gimbal::instance(config.gimbal(), [&runtime](const GimbalError& error) {
@@ -29,7 +29,7 @@ void run_control(DetectionBuffer& detections, ManualControlCommandBuffer& comman
                 context.reset_inputs(now_us);
             }
             // 每次最多取一个容量，生产者持续入队也不会推迟周期控制输出。
-            for (std::size_t count = 0; count < ManualControlCommandBuffer::capacity; ++count) {
+            for (std::size_t count = 0; count < ManCtlCmdPool::capacity; ++count) {
                 const auto command = commands.take();
                 if (!command)
                     break;
@@ -38,7 +38,7 @@ void run_control(DetectionBuffer& detections, ManualControlCommandBuffer& comman
                 context.apply_command(*command, control_monotonic_us());
             }
             context.parameters = config.control_parameters();
-            for (std::size_t count = 0; count < DetectionBuffer::capacity; ++count) {
+            for (std::size_t count = 0; count < DetectionRetPool::capacity; ++count) {
                 const auto detection = detections.take();
                 if (!detection)
                     break;

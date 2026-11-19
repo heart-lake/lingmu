@@ -20,7 +20,7 @@ struct ManualControlCommand {
     TunableParameters parameters{};
 };
 
-using ManualControlCommandBuffer = Buffer<ManualControlCommand>;
+using ManCtlCmdPool = Buffer<ManualControlCommand>;
 
 // 网络线程只解码并排队；无效消息抛出异常，由调用者终止整个运行时。
 ManualControlCommand parse_control_command(const std::string& text,

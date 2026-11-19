@@ -23,11 +23,11 @@ namespace lingmu {
 static void run_edge(const sigset_t& signals) {
     auto& config = Config::instance();
     config.log_info();
-    FrameBuffer frames(config.video().width, config.video().height);
-    DetectionBuffer detections;
-    RtpPacketBuffer packets;
-    ManualControlCommandBuffer commands;
-    const BufferMonitor monitor{frames, packets, detections, commands};
+    CamFramePool frames(config.video().width, config.video().height);
+    DetectionRetPool detections;
+    RtpPacketPool packets;
+    ManCtlCmdPool commands;
+    const PoolMonitor monitor{frames, packets, detections, commands};
     RtpTimeline timeline;
     Runtime runtime;
     runtime.on_stop([&] {
@@ -78,7 +78,7 @@ static void run_edge(const sigset_t& signals) {
 }  // namespace lingmu
 
 int main() {
-    int result = 0;
+    int ret = 0;
     try {
         sigset_t signals;
         sigemptyset(&signals);
@@ -91,12 +91,12 @@ int main() {
         lingmu::run_edge(signals);
     } catch (const std::exception& error) {
         std::fprintf(stderr, "Edge failed: %s\n", error.what());
-        result = 1;
+        ret = 1;
     } catch (...) {
         std::fprintf(stderr, "Edge failed with an unknown exception\n");
-        result = 1;
+        ret = 1;
     }
     rtc::Cleanup().get();
     spdlog::shutdown();
-    return result;
+    return ret;
 }

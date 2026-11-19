@@ -6,7 +6,7 @@
 
 namespace lingmu {
 
-void run_control(DetectionBuffer& detections, ManualControlCommandBuffer& commands,
+void run_control(DetectionRetPool& detections, ManCtlCmdPool& commands,
                  Runtime& runtime);
 
 }  // namespace lingmu
