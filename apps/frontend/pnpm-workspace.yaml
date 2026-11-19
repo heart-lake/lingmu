@@ -4,3 +4,5 @@ packages:
   - 'apps/*'
   # 所有的公共依赖包
   - 'packages/*'
+allowBuilds:
+  electron-winstaller: false
