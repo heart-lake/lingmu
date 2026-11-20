@@ -76,7 +76,10 @@ add_subdirectory(third_party/libdatachannel EXCLUDE_FROM_ALL)
 
 
 file(GLOB EDGE_SOURCES CONFIGURE_DEPENDS "src/*.cpp")
-list(REMOVE_ITEM EDGE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
+list(REMOVE_ITEM EDGE_SOURCES
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/detector_module.cpp"
+)
 add_library(lingmu_core STATIC ${EDGE_SOURCES})
 target_include_directories(lingmu_core PUBLIC src)
 target_include_directories(lingmu_core SYSTEM PUBLIC third_party/mpp/inc)

@@ -5,6 +5,7 @@ import { createTuningPanel } from "./tuning.js";
 import { createClockSync } from "./clock_sync.js";
 import { createVideoLatency } from "./video_latency.js";
 import { createPerformanceMonitor } from "./performance_monitor.js";
+import { createFrameRates } from "./frame_rates.js";
 
 // Vue 只追踪显示状态；连接、媒体轨道和 DOM 元素保留为原生对象。
 export function createConsoleSession() {
@@ -42,7 +43,11 @@ export function createConsoleSession() {
 
   const controlPanel = createControlPanel({ send: sendControlText });
   const tuningPanel = createTuningPanel({ send: sendControlText });
-  const performanceMonitor = createPerformanceMonitor();
+  const frameRates = createFrameRates();
+  const performanceMonitor = createPerformanceMonitor({
+    onInferenceSample: frameRates.observeInference,
+    onSuspend: frameRates.suspendInference
+  });
   const clockSync = createClockSync({
     onAnchor(data) {
       videoLatency.acceptAnchor(data);
@@ -82,7 +87,7 @@ export function createConsoleSession() {
       return;
 
     stopVideoStatistics();
-    videoLatency.suspend("等待视频帧");
+    suspendVideoStatistics("等待视频帧");
 
     if (videoTrack) {
       videoTrack.onunmute = null;
@@ -101,6 +106,16 @@ export function createConsoleSession() {
     state.videoStats = "等待视频帧";
   }
 
+  function suspendVideoStatistics(status) {
+    videoLatency.suspend(status);
+    frameRates.suspendVideo();
+  }
+
+  function isVideoPresenting(pc, track) {
+    return visibilityTarget?.visibilityState !== "hidden" &&
+      pc.connectionState === "connected" && !video.paused && !track.muted;
+  }
+
   function startVideoStatistics(pc, track) {
     if (typeof video.requestVideoFrameCallback === "function") {
       let firstPresentedFrame = null;
@@ -111,9 +126,10 @@ export function createConsoleSession() {
           return;
 
         videoFrameCallback = null;
-        if (visibilityTarget?.visibilityState !== "hidden" &&
-            pc.connectionState === "connected" && !video.paused && !track.muted)
+        if (isVideoPresenting(pc, track)) {
+          frameRates.observeVideo(metadata.presentedFrames, now);
           videoLatency.sample(now, metadata);
+        }
         if (firstPresentedFrame === null)
           firstPresentedFrame = metadata.presentedFrames - 1;
 
@@ -133,7 +149,9 @@ export function createConsoleSession() {
         if (connection.pc !== pc || videoTrack !== track)
           return;
 
-        const frames = video.getVideoPlaybackQuality().totalVideoFrames;
+        const { totalVideoFrames: frames, droppedVideoFrames = 0 } = video.getVideoPlaybackQuality();
+        if (isVideoPresenting(pc, track))
+          frameRates.observeVideo(frames - droppedVideoFrames);
         state.videoStats = `${video.videoWidth}×${video.videoHeight}，累计视频帧数 ${frames}`;
       }, 1000);
     } else {
@@ -176,15 +194,15 @@ export function createConsoleSession() {
     };
     video.onwaiting = () => {
       state.videoState = "等待视频数据";
-      videoLatency.suspend("等待视频数据");
+      suspendVideoStatistics("等待视频数据");
     };
     video.onpause = () => {
       state.videoState = "已暂停";
-      videoLatency.suspend("视频已暂停");
+      suspendVideoStatistics("视频已暂停");
     };
     video.onerror = () => {
       state.videoState = "视频播放错误";
-      videoLatency.suspend("视频播放错误");
+      suspendVideoStatistics("视频播放错误");
       show("视频播放错误：" + (video.error?.message || "未知错误"));
     };
     track.onunmute = () => {
@@ -193,7 +211,7 @@ export function createConsoleSession() {
     };
     track.onmute = () => {
       state.videoState = "视频轨道暂时没有数据";
-      videoLatency.suspend("视频轨道暂时没有数据");
+      suspendVideoStatistics("视频轨道暂时没有数据");
     };
     track.onended = () => {
       clearVideo();
@@ -385,7 +403,7 @@ export function createConsoleSession() {
         return;
 
       if (pc.connectionState !== "connected")
-        videoLatency.suspend("视频连接中断，等待恢复");
+        suspendVideoStatistics("视频连接中断，等待恢复");
       if (pc.connectionState === "failed" || pc.connectionState === "closed")
         closePeerConnection(connection, pc.connectionState);
     };
@@ -495,7 +513,7 @@ export function createConsoleSession() {
   function updateVisibility() {
     clockSync.setVisible(visibilityTarget?.visibilityState !== "hidden");
     if (visibilityTarget?.visibilityState === "hidden")
-      videoLatency.suspend("页面已隐藏，暂停统计");
+      suspendVideoStatistics("页面已隐藏，暂停统计");
   }
 
   function mount(videoElement, target = window) {
@@ -510,6 +528,7 @@ export function createConsoleSession() {
     videoLatencyTimer = setInterval(() => {
       videoLatency.tick();
       performanceMonitor.tick();
+      frameRates.tick();
     }, 250);
     controlPanel.mount(target);
     target.addEventListener("pagehide", dispose);
@@ -532,6 +551,7 @@ export function createConsoleSession() {
     clockSync.dispose();
     videoLatency.dispose();
     performanceMonitor.dispose();
+    frameRates.dispose();
     clearInterval(videoLatencyTimer);
     videoLatencyTimer = null;
     visibilityTarget?.removeEventListener("visibilitychange", updateVisibility);
@@ -542,6 +562,6 @@ export function createConsoleSession() {
     video = null;
   }
 
-  return { state, controlPanel, tuningPanel, clockSync, videoLatency, performanceMonitor,
+  return { state, controlPanel, tuningPanel, clockSync, videoLatency, performanceMonitor, frameRates,
     mount, connect, dispose };
 }

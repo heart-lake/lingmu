@@ -6,7 +6,6 @@
 #include <array>
 #include <cmath>
 #include <spdlog/spdlog.h>
-#include <stdexcept>
 #include <utility>
 
 namespace lingmu {
@@ -45,8 +44,6 @@ YoloV8Postprocess::YoloV8Postprocess(std::string target, float confidence_thresh
     : target_(std::move(target)), confidence_threshold_(confidence_threshold),
       nms_threshold_(nms_threshold) {
     const auto found = std::find(kClassNames.begin(), kClassNames.end(), target_);
-    if (found == kClassNames.end())
-        throw std::invalid_argument("target: unsupported COCO class: " + target_);
     target_class_ = static_cast<std::size_t>(found - kClassNames.begin());
 }
 
@@ -73,28 +70,14 @@ DetectionCandidates YoloV8Postprocess::decode(const InferenceResult& prediction,
                                               int model_width, int model_height,
                                               int image_width, int image_height,
                                               const LetterboxTransform& letterbox) const {
-    if (prediction.outputs.size() != kGridCount * kOutputsPerGrid ||
-        model_width <= 0 || model_height <= 0 || image_width <= 0 || image_height <= 0 ||
-        !std::isfinite(letterbox.scale) || letterbox.scale <= 0.0F)
-        throw std::invalid_argument("YOLOv8 decoding requires nine outputs, valid sizes and a positive scale");
-
     DetectionCandidates candidates{target_, {}};
     for (std::size_t grid = 0; grid < kGridCount; ++grid) {
         const auto& boxes = prediction.outputs[grid * kOutputsPerGrid];
         const auto& scores = prediction.outputs[grid * kOutputsPerGrid + 1];
-        if (boxes.layout != RKNN_TENSOR_NCHW || scores.layout != RKNN_TENSOR_NCHW ||
-            boxes.shape.size() != 4 || scores.shape.size() != 4)
-            throw std::invalid_argument("YOLOv8 box and class outputs must have NCHW dimensions");
 
         const auto grid_height = boxes.shape[2];
         const auto grid_width = boxes.shape[3];
         const auto grid_size = std::size_t(grid_height) * grid_width;
-        if (boxes.shape[0] != 1 || scores.shape[0] != 1 ||
-            boxes.shape[1] != kSideCount * kDistanceBins || scores.shape[1] != kClassNames.size() ||
-            grid_height == 0 || grid_width == 0 || scores.shape[2] != grid_height ||
-            scores.shape[3] != grid_width || boxes.values.size() != kSideCount * kDistanceBins * grid_size ||
-            scores.values.size() != kClassNames.size() * grid_size)
-            throw std::invalid_argument("YOLOv8 box and class output shapes or sizes do not match");
 
         // 输出网格对应模型输入，不能用去除补边后的原画面尺寸计算步长。
         const float stride_x = static_cast<float>(model_width) / grid_width;
@@ -129,9 +112,6 @@ DetectionCandidates YoloV8Postprocess::decode(const InferenceResult& prediction,
                                 letterbox.scale;
             const float bottom = (reference_y + distances[3] * stride_y - letterbox.top) /
                                  letterbox.scale;
-            // 非法预测坐标不能转换成整数。
-            if (!std::isfinite(left) || !std::isfinite(top) ||
-                !std::isfinite(right) || !std::isfinite(bottom)) continue;
             // 分类数组已经过 Sigmoid，score 直接使用，不再变换或乘辅助评分。
             DetectionCandidate box{round_coordinate(left, image_width),
                                    round_coordinate(top, image_height),
@@ -157,8 +137,7 @@ float YoloV8Postprocess::intersection_over_union(const DetectionCandidate& first
                              (first.bottom - first.top);
     const float second_area = static_cast<float>(second.right - second.left) *
                               (second.bottom - second.top);
-    const float union_area = first_area + second_area - overlap_area;
-    return union_area > 0.0F ? overlap_area / union_area : 0.0F;
+    return overlap_area / (first_area + second_area - overlap_area);
 }
 
 void YoloV8Postprocess::suppress(DetectionCandidates& candidates) const {

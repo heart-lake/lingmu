@@ -41,7 +41,7 @@ public:
     std::int64_t control_period_us() const noexcept { return control_period_us_; }
     ControlParameters control_parameters() const;
     std::uint64_t parameter_version() const;
-    // 整体校验、原子保存后更新同一个实例；失败抛异常，版本和运行值不变。
+    // 原子保存配置后更新运行中的参数和版本。
     void update_parameters(const TunableParameters& parameters);
     void log_info() const;
 private:

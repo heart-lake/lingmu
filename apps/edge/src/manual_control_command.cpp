@@ -1,49 +1,47 @@
 #include "manual_control_command.h"
 
-#include <cmath>
 #include <nlohmann/json.hpp>
-#include <stdexcept>
 
 namespace lingmu {
 
-ManualControlCommand parse_control_command(const std::string& text,
-                                           std::int64_t received_us) {
-    if (received_us < 0)
-        throw std::invalid_argument("control receive timestamp must be nonnegative");
-    const auto message = nlohmann::json::parse(text);
-    if (!message.is_object() || !message.contains("type") || !message.at("type").is_string())
-        throw std::invalid_argument("control message requires a type string");
+std::optional<ManualControlCommand> parse_control_command(const std::string& text,
+                                                          std::int64_t received_us) {
+    const auto message = nlohmann::json::parse(text, nullptr, false);
+    const auto type = message.find("type");
+    if (type == message.end())
+        return std::nullopt;
 
-    const auto type = message.at("type").get<std::string>();
     ManualControlCommand command{};
     command.received_us = received_us;
-    if (type == "mode") {
+    if (*type == "mode") {
         command.type = ManualControlCommandType::Mode;
-        if (!message.contains("mode") || !message.at("mode").is_string())
-            throw std::invalid_argument("mode command requires a mode string");
-        const auto mode = message.at("mode").get<std::string>();
-        if (mode == "auto")
+        const auto mode = message.find("mode");
+        if (mode == message.end())
+            return std::nullopt;
+        if (*mode == "auto")
             command.mode = ControlMode::Auto;
-        else if (mode == "manual")
+        else if (*mode == "manual")
             command.mode = ControlMode::Manual;
         else
-            throw std::invalid_argument("mode must be auto or manual");
-    } else if (type == "stop") {
+            return std::nullopt;
+    } else if (*type == "stop") {
         command.type = ManualControlCommandType::Stop;
-    } else if (type == "manual") {
+    } else if (*type == "manual") {
         command.type = ManualControlCommandType::Manual;
-        if (!message.contains("pan_deg_s") || !message.at("pan_deg_s").is_number() ||
-            !message.contains("tilt_deg_s") || !message.at("tilt_deg_s").is_number())
-            throw std::invalid_argument("manual command requires numeric velocities");
-        command.pan_deg_s = message.at("pan_deg_s").get<double>();
-        command.tilt_deg_s = message.at("tilt_deg_s").get<double>();
-        if (!std::isfinite(command.pan_deg_s) || !std::isfinite(command.tilt_deg_s))
-            throw std::invalid_argument("manual velocities must be finite");
-    } else if (type == "set_parameters") {
+        const auto pan = message.find("pan_deg_s");
+        const auto tilt = message.find("tilt_deg_s");
+        if (pan == message.end() || tilt == message.end() || !pan->is_number() || !tilt->is_number())
+            return std::nullopt;
+        command.pan_deg_s = pan->get<double>();
+        command.tilt_deg_s = tilt->get<double>();
+    } else if (*type == "set_parameters") {
+        const auto request = parse_parameter_request(message);
+        if (!request)
+            return std::nullopt;
         command.type = ManualControlCommandType::SetParameters;
-        command.parameters = parse_parameter_request(message)->parameters;
+        command.parameters = request->parameters;
     } else {
-        throw std::invalid_argument("unsupported control message type: " + type);
+        return std::nullopt;
     }
     return command;
 }

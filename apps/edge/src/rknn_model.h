@@ -32,7 +32,7 @@ public:
     RknnModel& operator=(const RknnModel&) = delete;
 
     void log_info() const;
-    // 查询并校验单张 NHWC RGB 图像输入；dims 为 [1, height, width, 3]。
+    // 查询单张 NHWC RGB 图像输入，dims 为 [1, height, width, 3]。
     rknn_tensor_attr image_input_attribute() const;
     InferenceResult infer(const RgbImage& image);
 

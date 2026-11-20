@@ -1,49 +1,35 @@
 #pragma once
 
+#include "CamFrame.h"
 #include "config.h"
 
-#include <cstddef>
 #include <cstdint>
 #include <linux/videodev2.h>
 #include <string>
-#include <vector>
 
 namespace lingmu {
 
-struct CaptureSettings {
-    v4l2_pix_format format{};
-    v4l2_fract frame_interval{};
-
-    void log_info() const;
-};
-
-// 持有设备和 MMAP 缓冲区，提供采集的启动、取帧和归还操作。
-struct CamFrameBuf {
-    void* address;
-    std::size_t length;
-};
-
 class Camera {
 public:
-    explicit Camera(const std::string& device);
+    explicit Camera(const std::string& device, CamFramePool& pool);
     ~Camera();
 
     void apply(const VideoSettings& config);
-    void log_buffers() const;
     void start();
-    v4l2_buffer dequeue_frame();
-    // 使用 dequeue_frame() 返回的索引，只在取出后到归还前读取图像。
-    const std::uint8_t* frame_data(std::uint32_t index) const;
-    void queue_frame(std::uint32_t index);
-    void log_frame(const v4l2_buffer& frame) const;
+    void output_block();
 
     Camera(const Camera&) = delete;
     Camera& operator=(const Camera&) = delete;
 
 private:
+    void queue_frame(std::uint32_t index, int buffer_fd);
+    void queue_recycled_frames();
+
     int fd_;
-    std::vector<CamFrameBuf> buffers_;
-    std::size_t minimum_frame_size_ = 0;
+    CamFramePool& pool_; /// 输出到 CamFramePool
+    v4l2_pix_format format_{};
+    std::uint32_t next_recycle_index_ = 0;
+    std::uint64_t frame_id_ = 0;
     bool streaming_ = false;
 };
 

@@ -9,7 +9,7 @@ const props = defineProps({
   nowMs: { type: Number, required: true },
   windowMs: { type: Number, default: 30000 }
 });
-const plot = { left: 48, top: 30, width: 256, height: 100 };
+const plot = { left: 48, top: 24, width: 256, height: 76 };
 const capacity = computed(() => props.series.capacity);
 const visiblePoints = computed(() => props.series.points.filter(point =>
   point.at >= props.nowMs - props.windowMs && point.at <= props.nowMs));
@@ -54,7 +54,7 @@ const latestLabel = computed(() => `${props.series.latestSize ?? "—"} / ${capa
       <h3 :id="`${chartId}-heading`">{{ title }}</h3>
       <strong :id="`${chartId}-latest`" :aria-label="`当前水位与容量：${latestLabel}`">{{ latestLabel }}</strong>
     </div>
-    <svg :id="chartId" viewBox="0 0 320 160" role="img"
+    <svg :id="chartId" viewBox="0 0 320 128" role="img"
       :aria-labelledby="`${chartId}-title ${chartId}-description`">
       <title :id="`${chartId}-title`">最近 {{ windowMs / 1000 }} 秒的{{ title }}水位</title>
       <desc :id="`${chartId}-description`">
@@ -69,7 +69,7 @@ const latestLabel = computed(() => `${props.series.latestSize ?? "—"} / ${capa
       <g v-for="tick in xTicks" :key="tick.label">
         <line :x1="tick.x" :y1="plot.top" :x2="tick.x" :y2="plot.top + plot.height"
           class="grid-line" />
-        <text :x="tick.x" :y="plot.top + plot.height + 22"
+        <text :x="tick.x" :y="plot.top + plot.height + 18"
           :text-anchor="tick.label === '现在' ? 'end' : 'middle'" class="axis-label">{{ tick.label }}</text>
       </g>
       <path :d="path" class="watermark-line" />
@@ -83,12 +83,12 @@ const latestLabel = computed(() => `${props.series.latestSize ?? "—"} / ${capa
 
 <style scoped>
 .watermark-panel { container-type: inline-size; }
-.watermark-heading-row { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 12px; flex-wrap: wrap; margin-bottom: 8px; }
+.watermark-heading-row { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 8px; flex-wrap: wrap; margin-bottom: 4px; }
 .watermark-heading-row h3 { margin: 0; font-size: 1rem; }
-.watermark-heading-row strong { color: #1763a6; font-size: 1.2rem; font-variant-numeric: tabular-nums; }
+.watermark-heading-row strong { color: #1763a6; font-size: 1.05rem; font-variant-numeric: tabular-nums; }
 svg { display: block; width: 100%; background: #fafbfc; border: 1px solid #ddd; box-sizing: border-box; }
 .grid-line { stroke: #e2e6ea; stroke-width: 1; }
-.axis-label { font-size: 12px; fill: #555; }
+.axis-label { font-size: 13px; fill: #555; }
 .watermark-line { fill: none; stroke: #1763a6; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .watermark-dot { fill: #1763a6; }
 .empty-label { font-size: 14px; fill: #666; }

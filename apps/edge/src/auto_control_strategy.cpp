@@ -17,7 +17,7 @@ void AutoControlStrategy::consume(const DetectionResult& detection,
     const auto timestamp = detection.capture_timestamp_us;
     const bool ordered = timestamp >= input_reset_us_ &&
         (!detection_input_ || timestamp > detection_input_->capture_timestamp_us);
-    if (timestamp < 0 || timestamp > now_us || !ordered ||
+    if (!ordered ||
         now_us - timestamp >= context.parameters.detection_timeout_us)
         return;
 

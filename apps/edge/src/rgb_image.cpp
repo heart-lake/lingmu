@@ -8,10 +8,9 @@
 
 #include <algorithm>
 #include <array>
-#include <limits>
 #include <memory>
 #include <spdlog/spdlog.h>
-#include <stdexcept>
+#include <system_error>
 #include <utility>
 
 namespace lingmu {
@@ -25,17 +24,14 @@ RgbImage::RgbImage(std::string path) : path_(std::move(path)) {
     // 临时接管 stb 的内存，复制到 vector 后自动调用 stbi_image_free。
     const std::unique_ptr<std::uint8_t, decltype(&stbi_image_free)> decoded(
         stbi_load(path_.c_str(), &width_, &height_, nullptr, STBI_rgb), stbi_image_free);
-    if (!decoded)
-        throw std::runtime_error("stbi_load failed for " + path_ + ": " + stbi_failure_reason());
     const auto bytes = static_cast<std::size_t>(width_) * height_ * STBI_rgb;
-    data_.assign(decoded.get(), decoded.get() + bytes);
+    data_.resize(bytes);
+    std::copy_n(decoded.get(), bytes, data_.begin());
 }
 
-RgbImage::RgbImage(int width, int height) : width_(width), height_(height) {
-    if (width <= 0 || height <= 0 || width > std::numeric_limits<int>::max() / STBI_rgb)
-        throw std::invalid_argument("RGB dimensions must be positive and fit the PNG row size");
-    data_.resize(static_cast<std::size_t>(width) * height * STBI_rgb);
-}
+RgbImage::RgbImage(int width, int height)
+    : width_(width), height_(height),
+      data_(static_cast<std::size_t>(width) * height * STBI_rgb) {}
 
 std::size_t RgbImage::size() const noexcept {
     return data_.size();
@@ -68,9 +64,11 @@ void RgbImage::draw_box(int left, int top, int right, int bottom) {
 
 void RgbImage::save_png(const std::filesystem::path& path) const {
     const auto directory = path.parent_path();
-    if (!directory.empty()) std::filesystem::create_directories(directory);
-    if (!stbi_write_png(path.c_str(), width_, height_, STBI_rgb, data_.data(), width_ * STBI_rgb))
-        throw std::runtime_error("stbi_write_png failed for " + path.string());
+    if (!directory.empty()) {
+        std::error_code ignored;
+        std::filesystem::create_directories(directory, ignored);
+    }
+    stbi_write_png(path.c_str(), width_, height_, STBI_rgb, data_.data(), width_ * STBI_rgb);
 }
 
 void RgbImage::log_info() const {

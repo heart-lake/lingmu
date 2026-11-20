@@ -20,7 +20,7 @@ struct ManualInput {
 class ControlContext final {
 public:
     explicit ControlContext(ControlParameters parameters, std::int64_t start_us = 0);
-    void apply_command(const ManualControlCommand& command, std::int64_t now_us);
+    void apply_command(const ManualControlCommand& command);
     void consume_detection(const DetectionResult& detection, std::int64_t now_us);
     Velocity execute(std::int64_t now_us);
     void reset_inputs(std::int64_t now_us);

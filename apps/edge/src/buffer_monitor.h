@@ -1,7 +1,7 @@
 #pragma once
 
+#include "CamFrame.h"
 #include "detection_buffer.h"
-#include "frame_buffer.h"
 #include "manual_control_command.h"
 #include "rtp_packet.h"
 #include <cstdint>
@@ -9,9 +9,9 @@
 
 namespace lingmu {
 
-// 监控只读四个缓冲区；每个水位独立加锁采样，不占用或消费数据。
+// 读取各缓冲区的水位和累计推理帧数。
 struct PoolMonitor {
-    const CamFramePool& frames;
+    CamFramePool& frames;
     const RtpPacketPool& rtp_packets;
     const DetectionRetPool& detections;
     const ManCtlCmdPool& manual_commands;

@@ -35,8 +35,6 @@ public:
     void log_info() const;
 
 private:
-    void release() noexcept;
-
     std::uint32_t width_;
     std::uint32_t height_;
     std::uint32_t rotation_;

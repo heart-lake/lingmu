@@ -1,7 +1,6 @@
 #include "connection_signaling_server.h"
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
-#include <stdexcept>
 #include <utility>
 #include <variant>
 
@@ -21,19 +20,13 @@ ConnectionSignalingServer::~ConnectionSignalingServer() {
         server_->onClient(nullptr);
     if (socket_)
         socket_->resetCallbacks();
-    try {
-        if (socket_)
-            socket_->close();
-        if (server_)
-            server_->stop();
-    } catch (...) {
-        // 退出清理不生成新的业务故障。
-    }
+    if (socket_)
+        socket_->close();
+    if (server_)
+        server_->stop();
 }
 
 void ConnectionSignalingServer::listen(const std::string& bind_address, std::uint16_t port) {
-    if (server_)
-        throw std::logic_error("signaling server already started");
     rtc::WebSocketServer::Configuration configuration;
     configuration.bindAddress = bind_address;
     configuration.port = port;
@@ -49,14 +42,11 @@ std::uint16_t ConnectionSignalingServer::port() const {
 }
 
 void ConnectionSignalingServer::accept(std::shared_ptr<rtc::WebSocket> socket) {
-    if (!socket || socket_)
-        throw std::runtime_error("only one signaling client is supported");
+    if (socket_)
+        return;
     socket_ = std::move(socket);
     socket_->onMessage([this, events = events_](rtc::message_variant data) {
         events->post([this, data = std::move(data)]() mutable { receive(std::move(data)); });
-    });
-    socket_->onError([events = events_](std::string error) {
-        events->fail("signaling WebSocket error: " + error);
     });
     socket_->onClosed([this, events = events_] {
         events->post([this] { finish(); });
@@ -82,21 +72,21 @@ void ConnectionSignalingServer::receive(rtc::message_variant data) {
     }
     const auto* text = std::get_if<std::string>(&data);
     if (!text)
-        throw std::invalid_argument("signaling requires a JSON text message");
-    const auto message = nlohmann::json::parse(*text);
-    if (!message.is_object() || !message.contains("type") || !message["type"].is_string())
-        throw std::invalid_argument("signaling requires a type string");
-    const auto type = message["type"].get<std::string>();
-    if (type == "request") {
+        return;
+    const auto message = nlohmann::json::parse(*text, nullptr, false);
+    const auto type = message.find("type");
+    if (type == message.end())
+        return;
+    if (*type == "request") {
         request_();
         return;
     }
-    if (type != "answer" || !message.contains("sdp") || !message["sdp"].is_string())
-        throw std::invalid_argument("unsupported signaling request");
-    const auto sdp = message["sdp"].get<std::string>();
-    if (sdp.find_first_not_of(" \r\n\t") == std::string::npos)
-        throw std::invalid_argument("empty signaling answer");
-    answer_(sdp);
+    const auto sdp = message.find("sdp");
+    if (*type == "answer" && sdp != message.end() && sdp->is_string()) {
+        const auto& description = sdp->get_ref<const std::string&>();
+        if (description.find_first_not_of(" \r\n\t") != std::string::npos)
+            answer_(description);
+    }
 }
 
 void ConnectionSignalingServer::send_offer(const std::string& sdp) {
@@ -104,15 +94,8 @@ void ConnectionSignalingServer::send_offer(const std::string& sdp) {
         finish();
         return;
     }
-    if (!socket_ || !socket_->isOpen() || sdp.empty())
-        throw std::runtime_error("cannot send signaling offer");
-    try {
+    if (socket_ && socket_->isOpen())
         socket_->send(nlohmann::json{{"type", "offer"}, {"sdp", sdp}}.dump());
-    } catch (...) {
-        if (!socket_closed())
-            throw;
-        finish();
-    }
 }
 
 }  // namespace lingmu

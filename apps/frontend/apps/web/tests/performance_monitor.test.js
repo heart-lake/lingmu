@@ -8,6 +8,13 @@ function snapshot(timestamp = 1000000, sizes = [0, 4, 8, 16]) {
       [key, { size: sizes[index], capacity: 16 }])) };
 }
 
+function consumerSnapshot(timestamp, consumers) {
+  const message = snapshot(timestamp);
+  message.buffers.frames.size = Math.max(0, ...consumers.map(consumer => consumer.size));
+  message.buffers.frames.consumers = consumers;
+  return message;
+}
+
 function fixture() {
   let at = 1000;
   const monitor = createPerformanceMonitor({ now: () => at });
@@ -32,6 +39,47 @@ test("all four watermarks use local arrival time and retain integer zero and ful
   assert.equal(monitor.state.nowMs, 1050);
 });
 
+test("each consumer has a separate chart and history even if sample order changes", () => {
+  const { monitor } = fixture();
+  assert.equal(accept(monitor, 1000, consumerSnapshot(1000000, [
+    { id: 1, size: 4 }, { id: 0, size: 1 }
+  ])), true);
+  assert.equal(accept(monitor, 1100, consumerSnapshot(1100000, [
+    { id: 0, size: 3 }, { id: 1, size: 2 }
+  ])), true);
+  assert.deepEqual(monitor.chartTypes.value.map(({ key }) => key), [
+    "frames-0", "frames-1", "rtp_packets", "detections", "manual_commands"
+  ]);
+  assert.equal(monitor.chartTypes.value[1].title, "帧缓冲区 · 消费者 1");
+  assert.deepEqual(monitor.state.buffers["frames-0"].points, [
+    { at: 1000, value: 1 }, { at: 1100, value: 3 }
+  ]);
+  assert.deepEqual(monitor.state.buffers["frames-1"].points, [
+    { at: 1000, value: 4 }, { at: 1100, value: 2 }
+  ]);
+  assert.equal(monitor.state.buffers["frames-1"].capacity, 16);
+
+  monitor.tick(1600);
+  assert.equal(monitor.state.buffers["frames-0"].latestSize, null);
+  assert.deepEqual(monitor.state.buffers["frames-1"].points.at(-1), { at: 1600, value: null });
+});
+
+test("explicitly empty and legacy samples select the corresponding frame charts", () => {
+  const { monitor } = fixture();
+  assert.equal(accept(monitor, 1000, snapshot()), true);
+  assert.equal(monitor.chartTypes.value[0].key, "frames");
+  assert.equal(accept(monitor, 1100, consumerSnapshot(1100000, [])), true);
+  assert.deepEqual(monitor.chartTypes.value.map(({ key }) => key), [
+    "rtp_packets", "detections", "manual_commands"
+  ]);
+  assert.equal(accept(monitor, 1200, consumerSnapshot(1200000, [{ id: 0, size: 2 }])), true);
+  assert.equal(monitor.chartTypes.value[0].key, "frames-0");
+  assert.equal(accept(monitor, 1300, snapshot(1300000)), true);
+  assert.equal(monitor.chartTypes.value[0].key, "frames");
+  assert.deepEqual(monitor.state.buffers.frames.points, [{ at: 1300, value: 0 }]);
+  assert.equal(monitor.state.buffers.rtp_packets.points.length, 4);
+});
+
 test("malformed snapshots are rejected atomically and cannot refresh current readings", () => {
   const { monitor } = fixture();
   accept(monitor, 1000);
@@ -52,7 +100,13 @@ test("malformed snapshots are rejected atomically and cannot refresh current rea
     message => { message.buffers.frames.size = 17; },
     message => { message.buffers.frames.size = 1.5; },
     message => { message.buffers.frames.size = "1"; },
-    message => { message.buffers.manual_commands.size = null; }
+    message => { message.buffers.manual_commands.size = null; },
+    message => { message.buffers.frames.consumers = null; },
+    message => { message.buffers.frames.consumers = [null]; },
+    message => { message.buffers.frames.consumers = [{ id: -1, size: 2 }]; },
+    message => { message.buffers.frames.consumers = [{ id: "0", size: 2 }]; },
+    message => { message.buffers.frames.consumers = [{ id: 0, size: 17 }]; },
+    message => { message.buffers.frames.consumers = [{ id: 0, size: 1 }, { id: 0, size: 2 }]; }
   ]) {
     const message = snapshot(1100000, [1, 2, 3, 4]);
     mutate(message);

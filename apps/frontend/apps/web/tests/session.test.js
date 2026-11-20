@@ -368,6 +368,60 @@ test("a browser without frame callbacks keeps preview and reports latency unavai
   assert.match(session.videoLatency.state.status, /不支持/);
 });
 
+function presentFrame(frames, presentedFrames) {
+  const [id, callback] = frames.entries().next().value;
+  frames.delete(id);
+  callback(performance.now(), { presentedFrames });
+}
+
+test("video frame rate uses presentation counters and resets when the page is hidden", async t => {
+  startupClock(t);
+  const { session, connect, frames, target } = fixture(t);
+  const { pc } = await connect();
+  pc.ontrack({ track: { kind: "video" }, streams: [{}] });
+  const rates = session.frameRates.state.series.video;
+  presentFrame(frames, 10);
+  t.mock.timers.tick(1000);
+  presentFrame(frames, 40);
+  assert.equal(rates.latestValue, 30);
+  assert.equal(session.clockSync.state.valid, false);
+  assert.equal(session.performanceMonitor.state.connected, false);
+
+  target.document.visibilityState = "hidden";
+  target.emit("visibilitychange");
+  assert.equal(rates.latestValue, null);
+  presentFrame(frames, 50);
+  target.document.visibilityState = "visible";
+  target.emit("visibilitychange");
+  presentFrame(frames, 70);
+  t.mock.timers.tick(1000);
+  presentFrame(frames, 90);
+  assert.deepEqual(rates.points.map(({ value }) => value), [30, null, 20]);
+  t.mock.timers.tick(31000);
+  assert.equal(rates.latestValue, null);
+  assert.deepEqual(rates.points, []);
+});
+
+test("video frame rate fallback excludes dropped frames and stops on pause", async t => {
+  startupClock(t);
+  const { session, connect, video } = fixture(t);
+  video.requestVideoFrameCallback = undefined;
+  let quality = { totalVideoFrames: 20, droppedVideoFrames: 2 };
+  video.getVideoPlaybackQuality = () => quality;
+  const { pc } = await connect();
+  pc.ontrack({ track: { kind: "video" }, streams: [{}] });
+  t.mock.timers.tick(1000);
+  quality = { totalVideoFrames: 55, droppedVideoFrames: 7 };
+  t.mock.timers.tick(1000);
+  const rates = session.frameRates.state.series.video;
+  assert.equal(rates.latestValue, 30);
+  video.paused = true;
+  video.onpause();
+  assert.equal(rates.latestValue, null);
+  t.mock.timers.tick(2000);
+  assert.deepEqual(rates.points.map(({ value }) => value), [30, null]);
+});
+
 test("a different video track cannot reuse the fixed timeline of a connection", async t => {
   const { session, connect, video } = fixture(t);
   const { pc } = await connect();
@@ -388,6 +442,37 @@ function bufferLevels(timestamp = 1000000, size = 4) {
     buffers: Object.fromEntries(["frames", "rtp_packets", "detections", "manual_commands"]
       .map(key => [key, { size, capacity: 16 }])) };
 }
+
+test("inference frame rate measures Edge counter deltas with the Edge clock", async t => {
+  startupClock(t);
+  const { session, connect } = fixture(t);
+  const { pc } = await connect();
+  const monitor = channel("性能监控");
+  pc.ondatachannel({ channel: monitor });
+  const rates = session.frameRates.state.series.inference;
+  function report(timestamp, count) {
+    monitor.receive({ ...bufferLevels(timestamp), frame_counts: { inference: count } });
+    t.mock.timers.tick(90);
+  }
+
+  for (let index = 0; index <= 10; ++index)
+    report(1000000 + index * 100000, 0);
+  assert.equal(rates.latestValue, 0);
+  for (let index = 1; index <= 10; ++index)
+    report(2000000 + index * 100000, 2 * index);
+  assert.equal(rates.latestValue, 20);
+  assert.equal(session.frameRates.state.series.video.latestValue, null);
+
+  monitor.receive(bufferLevels(3100000));
+  assert.equal(rates.latestValue, null);
+  assert.deepEqual(rates.points.map(({ value }) => value), [0, 20, null]);
+  for (let index = 0; index <= 10; ++index)
+    report(3200000 + index * 100000, 0);
+  assert.equal(rates.latestValue, 0);
+  t.mock.timers.tick(750);
+  assert.equal(rates.latestValue, null);
+  assert.deepEqual(rates.points.map(({ value }) => value), [0, 20, null, 0, null]);
+});
 
 test("performance monitoring runs before clock synchronization and without video playback", async t => {
   startupClock(t);

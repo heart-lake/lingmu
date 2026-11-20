@@ -29,7 +29,7 @@
   },
   "video": {
     "bitrate": 3000000,
-    "buffers": 4,
+    "buffers": 10,
     "device": "/dev/video0",
     "fps": 30,
     "gop": 30,

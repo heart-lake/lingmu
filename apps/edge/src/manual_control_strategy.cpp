@@ -8,7 +8,7 @@ namespace lingmu {
 
 Velocity ManualControlStrategy::execute(const ControlContext& context, std::int64_t now_us) {
     const auto& input = context.manual_input;
-    if (context.stopped() || !input || input->received_us > now_us ||
+    if (context.stopped() || !input ||
         input->received_us < context.input_reset_us() ||
         now_us - input->received_us >= context.parameters.manual_timeout_us)
         return {};

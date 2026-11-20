@@ -4,6 +4,7 @@
 #include "parameter_protocol.h"
 
 #include <cstdint>
+#include <optional>
 #include <string>
 
 namespace lingmu {
@@ -22,8 +23,8 @@ struct ManualControlCommand {
 
 using ManCtlCmdPool = Buffer<ManualControlCommand>;
 
-// 网络线程只解码并排队；无效消息抛出异常，由调用者终止整个运行时。
-ManualControlCommand parse_control_command(const std::string& text,
-                                           std::int64_t received_us);
+// 网络线程仅解码支持的消息并排队。
+std::optional<ManualControlCommand> parse_control_command(const std::string& text,
+                                                          std::int64_t received_us);
 
 }  // namespace lingmu

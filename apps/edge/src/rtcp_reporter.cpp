@@ -1,15 +1,12 @@
 #include "rtcp_reporter.h"
 #include <algorithm>
 #include <cstddef>
-#include <stdexcept>
 #include <string>
 
 namespace lingmu {
 
 std::uint64_t read_network_integer(const rtc::binary& data, std::size_t offset,
                                    std::size_t size) {
-    if (size > 8 || offset > data.size() || size > data.size() - offset)
-        throw std::invalid_argument("truncated network integer");
     std::uint64_t value = 0;
     for (std::size_t i = 0; i < size; ++i)
         value = (value << 8) | std::to_integer<unsigned>(data[offset + i]);
@@ -18,38 +15,22 @@ std::uint64_t read_network_integer(const rtc::binary& data, std::size_t offset,
 
 void write_network_integer(rtc::binary& data, std::size_t offset,
                            std::uint64_t value, std::size_t size) {
-    if (size > 8 || offset > data.size() || size > data.size() - offset)
-        throw std::invalid_argument("network integer exceeds packet");
     for (std::size_t i = 0; i < size; ++i)
         data[offset + i] = std::byte(value >> ((size - 1 - i) * 8));
 }
 
 std::uint16_t rtp_sequence(const rtc::binary& data) {
-    if (data.size() < 12 || (std::to_integer<unsigned>(data[0]) >> 6) != 2)
-        throw std::invalid_argument("invalid RTP packet");
     return static_cast<std::uint16_t>(read_network_integer(data, 2, 2));
 }
 
 void RtcpReporter::record_sent(const rtc::binary& packet, bool remember) {
-    rtp_sequence(packet);
-    if (read_network_integer(packet, 8, 4) != anchor_.ssrc)
-        throw std::invalid_argument("RTP SSRC does not match the video timeline");
     const auto flags = std::to_integer<unsigned>(packet[0]);
     std::size_t header = 12 + (flags & 15) * 4;
-    if (header > packet.size())
-        throw std::invalid_argument("truncated RTP CSRC list");
     if (flags & 16) {
         const auto words = read_network_integer(packet, header + 2, 2);
         header += 4 + words * 4;
     }
-    if (header > packet.size())
-        throw std::invalid_argument("truncated RTP extension");
-    std::size_t padding = 0;
-    if (flags & 32) {
-        padding = std::to_integer<unsigned>(packet.back());
-        if (padding == 0 || padding > packet.size() - header)
-            throw std::invalid_argument("invalid RTP padding");
-    }
+    const auto padding = (flags & 32) ? std::to_integer<unsigned>(packet.back()) : 0;
     ++packet_count_;
     octet_count_ += static_cast<std::uint32_t>(packet.size() - header - padding);
     if (remember) {
@@ -61,24 +42,24 @@ void RtcpReporter::record_sent(const rtc::binary& packet, bool remember) {
 
 std::vector<rtc::binary> RtcpReporter::retransmissions(const rtc::binary& feedback) const {
     std::vector<rtc::binary> result;
-    if (feedback.empty())
-        throw std::invalid_argument("empty RTCP feedback");
     for (std::size_t offset = 0; offset < feedback.size();) {
+        if (feedback.size() - offset < 4)
+            return {};
         const auto flags = read_network_integer(feedback, offset, 1);
         const auto type = read_network_integer(feedback, offset + 1, 1);
         const auto length = (read_network_integer(feedback, offset + 2, 2) + 1) * 4;
         if ((flags >> 6) != 2 || length > feedback.size() - offset)
-            throw std::invalid_argument("invalid RTCP packet length or version");
+            return {};
         std::size_t usable = length;
         if (flags & 32) {
             const auto padding = read_network_integer(feedback, offset + length - 1, 1);
             if (padding == 0 || padding > length - 4)
-                throw std::invalid_argument("invalid RTCP padding");
+                return {};
             usable -= padding;
         }
         if (type == 205 && (flags & 31) == 1) {
             if (usable < 16 || (usable - 12) % 4 != 0)
-                throw std::invalid_argument("invalid RTCP NACK");
+                return {};
             if (read_network_integer(feedback, offset + 8, 4) == anchor_.ssrc) {
                 for (std::size_t part = 12; part < usable; part += 4) {
                     const auto pid = read_network_integer(feedback, offset + part, 2);
@@ -103,9 +84,6 @@ std::vector<rtc::binary> RtcpReporter::retransmissions(const rtc::binary& feedba
 }
 
 rtc::binary RtcpReporter::report(std::int64_t monotonic_us, std::int64_t unix_us) const {
-    if (monotonic_us < anchor_.capture_timestamp_us || unix_us < 0 ||
-        anchor_.clock_rate == 0)
-        throw std::invalid_argument("invalid sender report clock");
     const auto elapsed = static_cast<std::uint64_t>(monotonic_us - anchor_.capture_timestamp_us);
     const auto ticks = (elapsed / 1000000) * anchor_.clock_rate +
         (elapsed % 1000000) * anchor_.clock_rate / 1000000;

@@ -25,11 +25,6 @@ void init_logging(const std::string& process_name) {
     // %t 区分同一 edge 进程内的业务和库线程；模块在消息中标识。
     console->set_pattern("[%Y-%m-%d %H:%M:%S.%e] [%n] [thread %t] [%^%l%$] %v");
 
-    // 文件初始化失败时，也能通过 spdlog 向终端报告错误。
-    auto startup_logger = std::make_shared<spdlog::logger>(process_name, console);
-    startup_logger->set_level(spdlog::level::debug);
-    spdlog::set_default_logger(std::move(startup_logger));
-
     const std::filesystem::path directory = "tmp/logs";
     std::filesystem::create_directories(directory);
     auto file = std::make_shared<spdlog::sinks::rotating_file_sink_mt>(

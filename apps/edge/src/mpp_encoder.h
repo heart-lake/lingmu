@@ -3,7 +3,8 @@
 #include "config.h"
 
 #include <cstddef>
-#include <functional>
+#include <cstdint>
+#include <map>
 #include <mpp_buffer.h>
 #include <rk_mpi.h>
 #include <rk_venc_cfg.h>
@@ -11,39 +12,31 @@
 
 namespace lingmu {
 
-// 逐帧编码紧密排列的 YUYV 图像，通过回调交付完整 H.264 帧。
+struct CamFrameMeta;
+
+// 逐帧从 DMA-BUF 编码 YUYV，交付完整 Annex-B H.264 帧。
 class MppEncoder {
 public:
-    using FrameHandler = std::function<void(const std::uint8_t* data, std::size_t size)>;
-
-    explicit MppEncoder(const VideoSettings& config);
+    MppEncoder() = default;
     ~MppEncoder();
     MppEncoder(const MppEncoder&) = delete;
     MppEncoder& operator=(const MppEncoder&) = delete;
 
+    void initialize(const VideoSettings& config, const CamFrameMeta& layout);
     void log_info() const;
-    // 开始编码前设置；在 encode 的调用线程交付完整 Annex-B 帧，指针仅在回调内有效。
-    void set_frame_handler(FrameHandler handler);
-    // 先复制，再归还摄像头缓冲区；encode 返回后才能复制下一帧。
-    void copy_frame(const std::uint8_t* data);
-    void encode();
+    // 借用 fd 至本对象析构。取得完整帧后可归还采集槽。
+    void encode_dma_buffer(int fd, std::size_t capacity);
+    const std::vector<std::uint8_t>& encoded_frame() const noexcept { return encoded_frame_; }
 
 private:
     RK_S32 get_setting(const char* name) const;
-    bool receive_packet();
-    void release() noexcept;
 
     MppCtx context_ = nullptr;
     MppApi* api_ = nullptr;
     MppEncCfg settings_ = nullptr;
-    MppBufferGroup buffer_group_ = nullptr;
-    MppBuffer input_buffer_ = nullptr;
     MppFrame frame_ = nullptr;
-    MppPacket packet_ = nullptr;
-    std::size_t frame_size_ = 0;
-    FrameHandler frame_handler_;
+    std::map<int, MppBuffer> input_buffers_;
     std::vector<std::uint8_t> encoded_frame_;
-    bool frame_complete_ = true;
 };
 
 }  // namespace lingmu

@@ -1,142 +1,113 @@
 #include "camera.h"
 
-#include <cerrno>
 #include <fcntl.h>
-#include <poll.h>
-#include <spdlog/spdlog.h>
-#include <stdexcept>
 #include <sys/ioctl.h>
-#include <sys/mman.h>
-#include <system_error>
 #include <unistd.h>
 
 namespace lingmu {
 
-Camera::Camera(const std::string& device)
-    : fd_(::open(device.c_str(), O_RDWR | O_NONBLOCK | O_CLOEXEC)) {
-    if (fd_ < 0)
-        throw std::system_error(errno, std::generic_category(), "open " + device);
-}
+Camera::Camera(const std::string& device, CamFramePool& pool)
+    : fd_(::open(device.c_str(), O_RDWR | O_NONBLOCK | O_CLOEXEC)), pool_(pool) {}
 
 Camera::~Camera() {
     if (streaming_) {
         const int type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
         ::ioctl(fd_, VIDIOC_STREAMOFF, &type);
     }
-    for (const auto& buffer : buffers_)
-        ::munmap(buffer.address, buffer.length);
     ::close(fd_);
 }
 
+/**
+ * @brief 应用视频采集配置
+ * 
+ * @param config 
+ */
 void Camera::apply(const VideoSettings& config) {
+    // 配置采集格式和帧率
     v4l2_format format{};
     format.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     format.fmt.pix.width = config.width;
     format.fmt.pix.height = config.height;
     format.fmt.pix.pixelformat = V4L2_PIX_FMT_YUYV;
     format.fmt.pix.field = V4L2_FIELD_NONE;
-    if (::ioctl(fd_, VIDIOC_S_FMT, &format) < 0)
-        throw std::system_error(errno, std::generic_category(), "VIDIOC_S_FMT");
-    const auto& pixel = format.fmt.pix;
-    const auto row_bytes = std::uint64_t(config.width) * 2;
-    const auto frame_bytes = row_bytes * config.height;
-    if (pixel.width != config.width || pixel.height != config.height ||
-        pixel.pixelformat != V4L2_PIX_FMT_YUYV || pixel.field != V4L2_FIELD_NONE ||
-        pixel.bytesperline != row_bytes || pixel.sizeimage < frame_bytes)
-        throw std::runtime_error("camera did not accept tightly packed YUYV at the requested size");
+    ::ioctl(fd_, VIDIOC_S_FMT, &format);
+    format_ = format.fmt.pix;
 
     v4l2_streamparm frame_interval{};
     frame_interval.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     frame_interval.parm.capture.timeperframe = {1, config.fps};
-    if (::ioctl(fd_, VIDIOC_S_PARM, &frame_interval) < 0)
-        throw std::system_error(errno, std::generic_category(), "VIDIOC_S_PARM");
-    const auto interval = frame_interval.parm.capture.timeperframe;
-    if (interval.numerator == 0 || interval.denominator == 0 ||
-        std::uint64_t(interval.numerator) * config.fps != interval.denominator)
-        throw std::runtime_error("camera did not accept the requested frame interval");
-    minimum_frame_size_ = static_cast<std::size_t>(frame_bytes);
+    ::ioctl(fd_, VIDIOC_S_PARM, &frame_interval);
 
-    // VIDIOC_REQBUFS
-    int count = config.buffers;
     v4l2_requestbuffers buffers{};
     buffers.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
-    buffers.memory = V4L2_MEMORY_MMAP;
-    buffers.count = count;
-    if (::ioctl(fd_, VIDIOC_REQBUFS, &buffers) < 0)
-        throw std::system_error(errno, std::generic_category(), "VIDIOC_REQBUFS");
-    if (buffers.count == 0)
-        throw std::runtime_error("camera allocated no MMAP buffers");
-
-    // 先为记录留足空间，避免映射成功后因列表扩容失败而丢失地址。
-    buffers_.reserve(buffers.count);
-    for (std::uint32_t index = 0; index < buffers.count; ++index) {
-        v4l2_buffer buffer{};
-        buffer.type = buffers.type;
-        buffer.memory = buffers.memory;
-        buffer.index = index;
-        if (::ioctl(fd_, VIDIOC_QUERYBUF, &buffer) < 0)
-            throw std::system_error(errno, std::generic_category(), "VIDIOC_QUERYBUF");
-        void* address = ::mmap(nullptr, buffer.length, PROT_READ | PROT_WRITE, MAP_SHARED,
-                               fd_, buffer.m.offset);
-        if (address == MAP_FAILED)
-            throw std::system_error(errno, std::generic_category(), "mmap camera buffer");
-        buffers_.push_back({address, buffer.length});
-    }
+    buffers.memory = V4L2_MEMORY_DMABUF;
+    buffers.count = config.buffers;
+    ::ioctl(fd_, VIDIOC_REQBUFS, &buffers);
+    const auto capture_fds = pool_.set_pool(
+        static_cast<int>(buffers.count), static_cast<int>(format_.sizeimage));
+    for (std::uint32_t index = 0; index < capture_fds.size(); ++index)
+        queue_frame(index, capture_fds[index]);
 }
 
-void Camera::log_buffers() const {
-    spdlog::info("Camera buffers: mapped={}", buffers_.size());
-    for (std::size_t index = 0; index < buffers_.size(); ++index)
-        spdlog::debug("Camera buffer: index={}, length={}, address={}",
-                      index, buffers_[index].length, buffers_[index].address);
-}
-
+/**
+ * @brief 开始视频流
+ * 
+ */
 void Camera::start() {
-    for (std::uint32_t index = 0; index < buffers_.size(); ++index)
-        queue_frame(index);
-
     const int type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
-    if (::ioctl(fd_, VIDIOC_STREAMON, &type) < 0)
-        throw std::system_error(errno, std::generic_category(), "VIDIOC_STREAMON");
+    ::ioctl(fd_, VIDIOC_STREAMON, &type);
     streaming_ = true;
 }
 
-v4l2_buffer Camera::dequeue_frame() {
-    pollfd descriptor{fd_, POLLIN, 0};
-    const int result = ::poll(&descriptor, 1, 2000);
-    if (result <= 0 || !(descriptor.revents & POLLIN) ||
-        (descriptor.revents & (POLLERR | POLLHUP | POLLNVAL)))
-        throw std::system_error(result < 0 ? errno : EIO, std::generic_category(), "poll camera");
+/**
+ * @brief 回收已用完的缓冲区，并尝试取一帧发布到 CamFramePool
+ * 
+ */
+void Camera::output_block() {
+    queue_recycled_frames();
 
-    v4l2_buffer buffer{};
-    buffer.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
-    buffer.memory = V4L2_MEMORY_MMAP;
-    if (::ioctl(fd_, VIDIOC_DQBUF, &buffer) < 0)
-        throw std::system_error(errno, std::generic_category(), "VIDIOC_DQBUF");
-    // 帧描述沿用驱动的 CLOCK_MONOTONIC 采集时间戳。
-    if (buffer.index >= buffers_.size() || (buffer.flags & V4L2_BUF_FLAG_ERROR) ||
-        (buffer.flags & V4L2_BUF_FLAG_TIMESTAMP_MASK) != V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC ||
-        buffer.bytesused < minimum_frame_size_ || buffer.bytesused > buffers_[buffer.index].length)
-        throw std::runtime_error("camera returned an invalid frame or a non-monotonic timestamp");
-    return buffer;
+    v4l2_buffer captured{};
+    captured.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    captured.memory = V4L2_MEMORY_DMABUF;
+    // 驱动出队时才填入槽位对应的 fd。
+    captured.m.fd = -1;
+    ::ioctl(fd_, VIDIOC_DQBUF, &captured);
+    if (captured.m.fd == -1) {
+        ::usleep(1000);
+        return;
+    }
+
+    if (frame_id_ == 0)
+        next_recycle_index_ = captured.index;
+
+    // UVC 驱动提供 CLOCK_MONOTONIC 采集时间戳。
+    const auto timestamp = static_cast<std::int64_t>(captured.timestamp.tv_sec) * 1000000 +
+                           captured.timestamp.tv_usec;
+    const CamFrame frame{{captured.m.fd, nullptr, format_.sizeimage},
+                         {++frame_id_, timestamp, format_.width, format_.height,
+                          format_.bytesperline, captured.bytesused}};
+    pool_.input_put(frame);
 }
 
-const std::uint8_t* Camera::frame_data(std::uint32_t index) const {
-    return static_cast<const std::uint8_t*>(buffers_[index].address);
+void Camera::queue_recycled_frames() {
+    // 当前采集链路约定槽号循环递增，帧池按发布顺序回收。
+    const int count = pool_.cnt_need_to_recycle();
+    const auto slot_count = pool_.buf_cnt();
+    for (int recycled = 0; recycled < count; ++recycled) {
+        queue_frame(next_recycle_index_, pool_.recycle_one().buf.fd_);
+        if (++next_recycle_index_ == slot_count)
+            next_recycle_index_ = 0;
+    }
 }
 
-void Camera::queue_frame(std::uint32_t index) {
+void Camera::queue_frame(std::uint32_t index, int buffer_fd) {
     v4l2_buffer buffer{};
     buffer.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
-    buffer.memory = V4L2_MEMORY_MMAP;
+    buffer.memory = V4L2_MEMORY_DMABUF;
     buffer.index = index;
-    if (::ioctl(fd_, VIDIOC_QBUF, &buffer) < 0)
-        throw std::system_error(errno, std::generic_category(), "VIDIOC_QBUF");
-}
-
-void Camera::log_frame(const v4l2_buffer& frame) const {
-    spdlog::debug("Captured frame: buffer_index={}, bytes_used={}, sequence={}",
-                  frame.index, frame.bytesused, frame.sequence);
+    buffer.m.fd = buffer_fd;
+    buffer.length = format_.sizeimage;
+    ::ioctl(fd_, VIDIOC_QBUF, &buffer);
 }
 
 }  // namespace lingmu

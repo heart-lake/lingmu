@@ -2,14 +2,15 @@
 import { onBeforeUnmount, onMounted, ref } from "vue";
 import ControlPanel from "./components/ControlPanel.vue";
 import TuningPanel from "./components/TuningPanel.vue";
+import FrameRateChart from "./components/FrameRateChart.vue";
 import LatencyChart from "./components/LatencyChart.vue";
 import WatermarkChart from "./components/WatermarkChart.vue";
-import { BUFFER_TYPES } from "./performance_monitor.js";
 import { createConsoleSession } from "./session.js";
 
 const video = ref(null);
 const session = createConsoleSession();
-const { state, controlPanel, tuningPanel, clockSync, videoLatency, performanceMonitor } = session;
+const { state, controlPanel, tuningPanel, clockSync, videoLatency, performanceMonitor, frameRates } = session;
+const { chartTypes: watermarkChartTypes } = performanceMonitor;
 
 onMounted(() => session.mount(video.value));
 onBeforeUnmount(() => session.dispose());
@@ -55,11 +56,17 @@ onBeforeUnmount(() => session.dispose());
     <section class="performance-panel" aria-labelledby="performance-heading">
       <h2 id="performance-heading">性能监控</h2>
       <p id="performance-state" role="status">{{ performanceMonitor.state.status }}</p>
-      <p>最近 30 秒的水位 / 容量；缺失样本处断线，超时或断开后不显示当前水位。</p>
-      <p>帧水位包含任一消费者尚未处理完的帧；其他水位表示等待取出的条目数。</p>
+      <p>水位和帧率曲线显示最近 30 秒，缺失样本处断线。</p>
+      <p>帧水位表示对应消费者尚未处理完的帧数，其他水位表示等待取出的条目数。</p>
       <div class="chart-grid">
+        <FrameRateChart :series="frameRates.state.series.video" title="视频帧率"
+          chart-id="video-fps-chart" description="按浏览器呈现的帧计数。"
+          :now-ms="frameRates.state.nowMs" :window-ms="frameRates.state.windowMs" />
+        <FrameRateChart :series="frameRates.state.series.inference" title="推理帧率"
+          chart-id="inference-fps-chart" description="按 Edge 完成推理的帧计数。"
+          :now-ms="frameRates.state.nowMs" :window-ms="frameRates.state.windowMs" />
         <LatencyChart :state="videoLatency.state" />
-        <WatermarkChart v-for="buffer in BUFFER_TYPES" :key="buffer.key"
+        <WatermarkChart v-for="buffer in watermarkChartTypes" :key="buffer.key"
           :series="performanceMonitor.state.buffers[buffer.key]" :title="buffer.title"
           :chart-id="`watermark-${buffer.key}`" :now-ms="performanceMonitor.state.nowMs"
           :window-ms="performanceMonitor.state.windowMs" />

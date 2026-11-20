@@ -50,7 +50,6 @@ private:
     bool time_anchor_sent_ = false;
     std::optional<RtcpReporter> reports_;
     std::vector<RtpPacket> frame_;
-    std::size_t frame_bytes_ = 0;
     std::optional<std::uint16_t> expected_sequence_;
     bool connected_ = false;
     bool session_ended_ = false;

@@ -2,8 +2,6 @@
 
 #include <algorithm>
 #include <chrono>
-#include <cmath>
-#include <stdexcept>
 
 namespace lingmu {
 
@@ -20,9 +18,7 @@ void ControlContext::reset_inputs(std::int64_t now_us) {
     input_reset_us_ = now_us;
 }
 
-void ControlContext::apply_command(const ManualControlCommand& command, std::int64_t now_us) {
-    if (command.received_us < 0 || command.received_us > now_us)
-        throw std::invalid_argument("command receive timestamp is outside the current clock");
+void ControlContext::apply_command(const ManualControlCommand& command) {
     switch (command.type) {
     case ManualControlCommandType::Mode:
         if (command.mode != mode_)
@@ -36,8 +32,6 @@ void ControlContext::apply_command(const ManualControlCommand& command, std::int
         stopped_ = true;
         break;
     case ManualControlCommandType::Manual:
-        if (!std::isfinite(command.pan_deg_s) || !std::isfinite(command.tilt_deg_s))
-            throw std::invalid_argument("manual velocity must be finite");
         manual_input = ManualInput{command.pan_deg_s, command.tilt_deg_s, command.received_us};
         stopped_ = false;
         break;

@@ -6,6 +6,10 @@ export function connectSignaling({ onOpen, onMessage, onClose, onError }) {
     : `${protocol}//${location.hostname}:8081`;
 
   const socket = new WebSocket(signalingUrl);
+  socket.onopen = onOpen;
+  socket.onmessage = event => onMessage(event.data);
+  socket.onclose = onClose;
+  socket.onerror = onError;
 
   return socket;
 }

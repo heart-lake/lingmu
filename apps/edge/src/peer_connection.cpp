@@ -2,7 +2,6 @@
 #include <algorithm>
 #include <chrono>
 #include <spdlog/spdlog.h>
-#include <stdexcept>
 #include <utility>
 #include <variant>
 
@@ -24,38 +23,30 @@ PeerConnection::~PeerConnection() {
         performance_monitor_channel_->resetCallbacks();
     if (time_calculation_channel_)
         time_calculation_channel_->resetCallbacks();
-    try {
-        if (video_track_)
-            video_track_->close();
-        if (manual_control_channel_)
-            manual_control_channel_->close();
-        if (performance_monitor_channel_)
-            performance_monitor_channel_->close();
-        if (time_calculation_channel_)
-            time_calculation_channel_->close();
-        if (peer_)
-            peer_->close();
-    } catch (...) {
-        // 关闭事件不生成新的运行错误。
-    }
+    if (video_track_)
+        video_track_->close();
+    if (manual_control_channel_)
+        manual_control_channel_->close();
+    if (performance_monitor_channel_)
+        performance_monitor_channel_->close();
+    if (time_calculation_channel_)
+        time_calculation_channel_->close();
+    if (peer_)
+        peer_->close();
 }
 
 void PeerConnection::set_offer_handler(std::function<void(const std::string&)> handler) {
-    if (peer_)
-        throw std::logic_error("set offer handler before negotiation");
     offer_handler_ = std::move(handler);
 }
 
 void PeerConnection::start_offer() {
-    if (peer_ || !offer_handler_)
-        throw std::logic_error("only one PeerConnection negotiation is supported");
+    if (peer_)
+        return;
     rtc::Configuration configuration;
     configuration.disableAutoNegotiation = true;
     peer_ = std::make_shared<rtc::PeerConnection>(configuration);
     peer_->onStateChange([this, events = events_](rtc::PeerConnection::State state) {
         events->post([this, state] {
-            if (state == rtc::PeerConnection::State::Failed)
-                throw std::runtime_error("PeerConnection failed");
             if (state == rtc::PeerConnection::State::Disconnected ||
                 state == rtc::PeerConnection::State::Closed)
                 end_session();
@@ -69,14 +60,9 @@ void PeerConnection::start_offer() {
         events->post([this] {
             if (session_ended_)
                 return;
-            const auto description = peer_->localDescription();
-            if (!description || description->type() != rtc::Description::Type::Offer)
-                throw std::runtime_error("ICE gathering completed without an offer");
-            offer_handler_(std::string(*description));
+            if (const auto description = peer_->localDescription())
+                offer_handler_(std::string(*description));
         });
-    });
-    peer_->onDataChannel([events = events_](std::shared_ptr<rtc::DataChannel>) {
-        events->fail("unexpected remote DataChannel");
     });
 
     rtc::Description::Video video("video", rtc::Description::Direction::SendOnly);
@@ -88,45 +74,26 @@ void PeerConnection::start_offer() {
     video_track_->onMessage([this, events = events_](rtc::message_variant data) {
         events->post([this, data = std::move(data)]() mutable { receive_feedback(std::move(data)); });
     });
-    video_track_->onError([events = events_](std::string error) {
-        events->fail("video track error: " + error);
-    });
     video_track_->onClosed([this, events = events_] { events->post([this] { end_session(); }); });
 
     manual_control_channel_ = peer_->createDataChannel("control");
     manual_control_channel_->onMessage([this, events = events_](rtc::message_variant data) {
-        try {
-            const auto received_us = network_monotonic_us();
-            events->post([this, data = std::move(data), received_us] {
-                if (session_ended_)
-                    return;
-                const auto* text = std::get_if<std::string>(&data);
-                if (!text)
-                    throw std::invalid_argument("control requires JSON text");
+        const auto received_us = network_monotonic_us();
+        events->post([this, data = std::move(data), received_us] {
+            if (session_ended_)
+                return;
+            if (const auto* text = std::get_if<std::string>(&data))
                 control_handler_(*text, received_us);
-            });
-        } catch (...) {
-            events->fail(std::current_exception());
-        }
-    });
-    manual_control_channel_->onError([events = events_](std::string error) {
-        events->fail("control channel error: " + error);
+        });
     });
     manual_control_channel_->onClosed([this, events = events_] { events->post([this] { end_session(); }); });
 
     time_calculation_channel_ = peer_->createDataChannel("time_sync");
     time_calculation_channel_->onMessage([this, events = events_](rtc::message_variant data) {
-        try {
-            const auto received_us = network_monotonic_us();
-            events->post([this, data = std::move(data), received_us]() mutable {
-                receive_time_calculation(std::move(data), received_us);
-            });
-        } catch (...) {
-            events->fail(std::current_exception());
-        }
-    });
-    time_calculation_channel_->onError([events = events_](std::string error) {
-        events->fail("time_sync channel error: " + error);
+        const auto received_us = network_monotonic_us();
+        events->post([this, data = std::move(data), received_us]() mutable {
+            receive_time_calculation(std::move(data), received_us);
+        });
     });
     time_calculation_channel_->onClosed([this, events = events_] {
         events->post([this] { end_session(); });
@@ -136,21 +103,14 @@ void PeerConnection::start_offer() {
     performance_options.reliability.unordered = true;
     performance_options.reliability.maxRetransmits = 0;
     performance_monitor_channel_ = peer_->createDataChannel("性能监控", performance_options);
-    performance_monitor_channel_->onMessage([events = events_](rtc::message_variant) {
-        events->fail("performance channel only supports server-to-browser messages");
-    });
-    performance_monitor_channel_->onError([events = events_](std::string error) {
-        events->fail("performance channel error: " + error);
-    });
     performance_monitor_channel_->onClosed([this, events = events_] { events->post([this] { end_session(); }); });
     peer_->setLocalDescription(rtc::Description::Type::Offer);
     spdlog::info("PeerConnection created: control, H.264 video, time_sync and 性能监控");
 }
 
 void PeerConnection::apply_answer(const std::string& sdp) {
-    if (!peer_ || !peer_->localDescription() || peer_->remoteDescription() || sdp.empty())
-        throw std::logic_error("unexpected signaling answer");
-    peer_->setRemoteDescription(rtc::Description(sdp, rtc::Description::Type::Answer));
+    if (peer_ && peer_->localDescription() && !peer_->remoteDescription())
+        peer_->setRemoteDescription(rtc::Description(sdp, rtc::Description::Type::Answer));
 }
 
 void PeerConnection::end_session() noexcept {
@@ -175,16 +135,8 @@ bool PeerConnection::send_media(const rtc::binary& packet) {
         end_session();
         return false;
     }
-    try {
-        video_track_->send(packet);
-        return true;
-    } catch (...) {
-        // 关闭可能发生在检查之后；仅实际关闭的传输可结束会话，其余发送故障继续抛出。
-        if (!transport_closed())
-            throw;
-        end_session();
-        return false;
-    }
+    video_track_->send(packet);
+    return true;
 }
 
 bool PeerConnection::send_time_calculation(rtc::binary message) {
@@ -192,15 +144,8 @@ bool PeerConnection::send_time_calculation(rtc::binary message) {
         end_session();
         return false;
     }
-    try {
-        time_calculation_channel_->send(std::move(message));
-        return true;
-    } catch (...) {
-        if (!transport_closed())
-            throw;
-        end_session();
-        return false;
-    }
+    time_calculation_channel_->send(std::move(message));
+    return true;
 }
 
 // time_sync 可靠有序，所有整数大端。v1/type1 请求 8 字节，type2 响应 24 字节
@@ -213,20 +158,15 @@ void PeerConnection::receive_time_calculation(rtc::message_variant data, std::in
     const auto* request = std::get_if<rtc::binary>(&data);
     if (!request || request->size() != 8 || (*request)[0] != std::byte{1} ||
         (*request)[2] != std::byte{0} || (*request)[3] != std::byte{0})
-        throw std::invalid_argument("invalid time_sync request");
-    if (!time_calculation_channel_->isOpen()) {
-        if (transport_closed()) {
-            end_session();
-            return;
-        }
-        throw std::runtime_error("time_sync request arrived before the channel opened");
-    }
+        return;
+    if (!time_calculation_channel_->isOpen())
+        return;
 
     const auto type = std::to_integer<unsigned>((*request)[1]);
     if (type == 3) {
         const auto id = static_cast<std::uint32_t>(read_network_integer(*request, 4, 4));
         if (!time_probe_answered_ || (time_completion_id_ && *time_completion_id_ != id))
-            throw std::invalid_argument("invalid time_sync completion");
+            return;
         auto response = *request;
         response[1] = std::byte{4};
         if (send_time_calculation(std::move(response)))
@@ -234,7 +174,7 @@ void PeerConnection::receive_time_calculation(rtc::message_variant data, std::in
         return;
     }
     if (type != 1 || time_completion_id_)
-        throw std::invalid_argument("unexpected time_sync request type");
+        return;
 
     rtc::binary response(24, std::byte{0});
     std::copy(request->begin(), request->end(), response.begin());
@@ -251,8 +191,6 @@ bool PeerConnection::send_time_anchor(const RtpAnchor& anchor) {
         return false;
     if (time_anchor_sent_)
         return true;
-    if (anchor.capture_timestamp_us < 0 || anchor.clock_rate == 0)
-        throw std::invalid_argument("invalid RTP time anchor");
     rtc::binary message(24, std::byte{0});
     message[0] = std::byte{1};
     message[1] = std::byte{5};
@@ -284,7 +222,6 @@ bool PeerConnection::prepare_timing(const RtpTimeline& timeline) {
 void PeerConnection::consume_packet(RtpPacket packet, const RtpTimeline& timeline) {
     if (!prepare_timing(timeline)) {
         frame_.clear();
-        frame_bytes_ = 0;
         expected_sequence_.reset();
         waiting_keyframe_ = true;
         return;
@@ -292,7 +229,6 @@ void PeerConnection::consume_packet(RtpPacket packet, const RtpTimeline& timelin
     const auto sequence = rtp_sequence(packet.data);
     if (expected_sequence_ && sequence != *expected_sequence_) {
         frame_.clear();
-        frame_bytes_ = 0;
         waiting_keyframe_ = true;
     }
     expected_sequence_ = static_cast<std::uint16_t>(sequence + 1);
@@ -300,18 +236,10 @@ void PeerConnection::consume_packet(RtpPacket packet, const RtpTimeline& timelin
         if (!frame_.empty())
             waiting_keyframe_ = true;
         frame_.clear();
-        frame_bytes_ = 0;
     } else if (frame_.empty()) {
         waiting_keyframe_ = true;
         return;
     }
-    if (!frame_.empty() && (packet.frame_id != frame_.front().frame_id ||
-        packet.keyframe != frame_.front().keyframe ||
-        read_network_integer(packet.data, 4, 4) != read_network_integer(frame_.front().data, 4, 4)))
-        throw std::invalid_argument("inconsistent RTP frame metadata");
-    frame_bytes_ += packet.data.size();
-    if (frame_bytes_ > 16 * 1024 * 1024)
-        throw std::runtime_error("encoded RTP frame exceeds 16 MiB");
     const bool complete = packet.frame_end;
     frame_.push_back(std::move(packet));
     if (!complete)
@@ -335,19 +263,14 @@ void PeerConnection::consume_packet(RtpPacket packet, const RtpTimeline& timelin
         sent_video_ = true;
     }
     frame_.clear();
-    frame_bytes_ = 0;
 }
 
 void PeerConnection::receive_feedback(rtc::message_variant data) {
     if (session_ended_)
         return;
     const auto* feedback = std::get_if<rtc::binary>(&data);
-    if (!feedback)
-        throw std::invalid_argument("RTCP feedback must be binary");
-    if (!reports_) {
-        RtcpReporter(RtpAnchor{}).retransmissions(*feedback);
+    if (!feedback || !reports_)
         return;
-    }
     for (const auto& packet : reports_->retransmissions(*feedback)) {
         if (!send_media(packet))
             return;
@@ -364,13 +287,7 @@ void PeerConnection::send_buffer_levels(const std::string& message) {
     }
     if (!performance_monitor_channel_->isOpen() || performance_monitor_channel_->bufferedAmount() != 0)
         return;
-    try {
-        performance_monitor_channel_->send(message);
-    } catch (...) {
-        if (!transport_closed())
-            throw;
-        end_session();
-    }
+    performance_monitor_channel_->send(message);
 }
 
 void PeerConnection::tick(const RtpTimeline& timeline) {
