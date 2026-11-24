@@ -190,6 +190,46 @@ test("client latency requires valid reception and composition times for the same
   assert.deepEqual(client.points.at(-1), { at: 2480, value: null });
 });
 
+test("display latency uses the frame's expected display and submission times even if the callback runs late", () => {
+  const { latency, setOffset } = fixture();
+  const { display } = latency.state;
+  setOffset(null);
+  latency.sample(1000, { presentationTime: 960, expectedDisplayTime: 985.75 });
+  assert.deepEqual(display.points, [{ at: 1000, value: 25.75 }]);
+  assert.equal(latency.state.client.latestMs, null);
+  assert.equal(latency.state.latestMs, null);
+
+  latency.sample(1100, { presentationTime: 1100, expectedDisplayTime: 1100 });
+  assert.equal(display.latestMs, 0);
+  latency.tick(2100);
+  assert.equal(display.latestMs, null);
+  assert.deepEqual(display.points.at(-1), { at: 2100, value: null });
+  latency.reset();
+  assert.deepEqual(display.points, []);
+});
+
+test("invalid expected display times break only the display series until a valid frame arrives", () => {
+  const { latency, frame, data } = fixture();
+  const { display } = latency.state;
+  latency.acceptAnchor(data);
+  frame(1080, 0, 50, { receiveTime: 1040, expectedDisplayTime: 1085 });
+  assert.equal(display.latestMs, 35);
+
+  for (const [i, expectedDisplayTime] of [undefined, NaN, 1000].entries()) {
+    const elapsed = (i + 1) * 100;
+    frame(1080 + elapsed, elapsed, 50, { receiveTime: 1040 + elapsed, expectedDisplayTime });
+    assert.equal(display.latestMs, null);
+    assert.equal(display.latestAt, null);
+    assert.equal(latency.state.latestMs, 50);
+    assert.equal(latency.state.client.latestMs, 10);
+  }
+  assert.deepEqual(display.points.at(-1), { at: 1180, value: null });
+  frame(1480, 400, 50, { expectedDisplayTime: 1467 });
+  assert.equal(display.latestMs, 17);
+  frame(1580, 500, 50, { presentationTime: undefined, expectedDisplayTime: 1590 });
+  assert.equal(display.latestMs, null);
+});
+
 test("duplicates do not produce additional delay samples and reversed timestamps are rejected", () => {
   const { latency, frame, data } = fixture();
   latency.acceptAnchor(data);

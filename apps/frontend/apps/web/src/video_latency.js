@@ -18,10 +18,12 @@ function createSeries(status) {
 // 这里只采集单帧延迟和绘图点，不对样本计算均值或分位数。
 export function createVideoLatency({ toEdgeTime, now = () => performance.now() } = {}) {
   const state = reactive({
-    ...createSeries(WAITING_ANCHOR), client: createSeries(WAITING_FRAME),
+    ...createSeries(WAITING_ANCHOR),
+    client: createSeries(WAITING_FRAME),
+    display: createSeries(WAITING_FRAME),
     anchorReady: false, windowMs: 30000, nowMs: now()
   });
-  const seriesList = [state, state.client];
+  const seriesList = [state, state.client, state.display];
   let anchor = null;
   let lastRtp = null;
   let elapsedTicks = 0;
@@ -124,6 +126,14 @@ export function createVideoLatency({ toEdgeTime, now = () => performance.now() }
     else
       record(state.client, "正在测量客户端内延迟", submittedAt - receivedAt, at);
 
+    const expectedAt = metadata.expectedDisplayTime;
+    if (!Number.isFinite(expectedAt) || expectedAt < 0)
+      suspendSeries(state.display, "当前帧缺少有效的预计显示时间", at);
+    else if (expectedAt < submittedAt)
+      suspendSeries(state.display, "当前帧的预计显示时间早于提交合成时间", at);
+    else
+      record(state.display, "正在测量提交合成到预计显示的延迟", expectedAt - submittedAt, at);
+
     if (!anchor) {
       suspendSeries(state, WAITING_ANCHOR, at);
       return;
@@ -204,6 +214,7 @@ export function createVideoLatency({ toEdgeTime, now = () => performance.now() }
     state.nowMs = now();
     Object.assign(state, createSeries(WAITING_ANCHOR));
     Object.assign(state.client, createSeries(WAITING_FRAME));
+    Object.assign(state.display, createSeries(WAITING_FRAME));
   }
 
   function dispose() {

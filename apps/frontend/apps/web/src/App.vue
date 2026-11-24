@@ -71,6 +71,9 @@ onBeforeUnmount(() => session.dispose());
         <LatencyChart :series="videoLatency.state.client" title="客户端内延迟" metric-id="client-latency"
           description="从客户端收到该帧最后一个 RTP 包到浏览器提交合成的时间。"
           :now-ms="videoLatency.state.nowMs" :window-ms="videoLatency.state.windowMs" />
+        <LatencyChart :series="videoLatency.state.display" title="提交合成到预计显示的延迟" metric-id="display-latency"
+          description="显示时刻取自当前浏览器对该帧可见时间的预测。"
+          :now-ms="videoLatency.state.nowMs" :window-ms="videoLatency.state.windowMs" />
         <WatermarkChart v-for="buffer in watermarkChartTypes" :key="buffer.key"
           :series="performanceMonitor.state.buffers[buffer.key]" :title="buffer.title"
           :chart-id="`watermark-${buffer.key}`" :now-ms="performanceMonitor.state.nowMs"
