@@ -1,10 +1,19 @@
 #include "camera.h"
 
+#include <algorithm>
 #include <fcntl.h>
+#include <im2d.hpp>
+#include <linux/dma-heap.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
 
 namespace lingmu {
+
+struct Camera::RotationSlot {
+    int capture_fd;
+    rga_buffer_t source;
+    rga_buffer_t destination;
+};
 
 Camera::Camera(const std::string& device, CamFramePool& pool)
     : fd_(::open(device.c_str(), O_RDWR | O_NONBLOCK | O_CLOEXEC)), pool_(pool) {}
@@ -15,6 +24,31 @@ Camera::~Camera() {
         ::ioctl(fd_, VIDIOC_STREAMOFF, &type);
     }
     ::close(fd_);
+    for (const auto& slot : rotation_slots_) {
+        releasebuffer_handle(slot.source.handle);
+        releasebuffer_handle(slot.destination.handle);
+        ::close(slot.capture_fd);
+    }
+}
+
+void Camera::prepare_rotation() {
+    const auto import = [this](int fd) {
+        const auto handle = importbuffer_fd(fd, static_cast<int>(format_.sizeimage));
+        // YUYV 的 V4L2 行跨度以字节计，RGA 的行跨度以像素计。
+        return wrapbuffer_handle(handle, format_.width, format_.height, RK_FORMAT_YUYV_422,
+                                 format_.bytesperline / 2, format_.height);
+    };
+    const int heap = ::open("/dev/dma_heap/system-uncached", O_RDWR | O_CLOEXEC);
+    rotation_slots_.reserve(output_fds_.size());
+    for (int output_fd : output_fds_) {
+        dma_heap_allocation_data allocation{};
+        allocation.len = format_.sizeimage;
+        allocation.fd_flags = O_RDWR | O_CLOEXEC;
+        ::ioctl(heap, DMA_HEAP_IOCTL_ALLOC, &allocation);
+        const int capture_fd = static_cast<int>(allocation.fd);
+        rotation_slots_.push_back({capture_fd, import(capture_fd), import(output_fd)});
+    }
+    ::close(heap);
 }
 
 /**
@@ -47,10 +81,12 @@ CamFrameMeta Camera::apply(const VideoSettings& config) {
     buffers.memory = V4L2_MEMORY_DMABUF;
     buffers.count = config.buffers;
     ::ioctl(fd_, VIDIOC_REQBUFS, &buffers);
-    const auto capture_fds = pool_.set_pool(
+    output_fds_ = pool_.set_pool(
         static_cast<int>(buffers.count), static_cast<int>(format_.sizeimage));
-    for (std::uint32_t index = 0; index < capture_fds.size(); ++index)
-        queue_frame(index, capture_fds[index]);
+    if (config.rotation == 180)
+        prepare_rotation();
+    for (std::uint32_t index = 0; index < buffers.count; ++index)
+        queue_frame(index);
     return {0, 0, format_.width, format_.height, format_.bytesperline, format_.sizeimage};
 }
 
@@ -82,35 +118,36 @@ void Camera::output_block() {
         return;
     }
 
-    if (frame_id_ == 0)
-        next_recycle_index_ = captured.index;
+    if (!rotation_slots_.empty()) {
+        const auto& slot = rotation_slots_[captured.index];
+        imrotate(slot.source, slot.destination, IM_HAL_TRANSFORM_ROT_180);
+    }
 
     // UVC 驱动提供 CLOCK_MONOTONIC 采集时间戳。
     const auto timestamp = static_cast<std::int64_t>(captured.timestamp.tv_sec) * 1000000 +
                            captured.timestamp.tv_usec;
-    const CamFrame frame{{captured.m.fd, nullptr, format_.sizeimage},
+    const CamFrame frame{{output_fds_[captured.index], nullptr, format_.sizeimage},
                          {++frame_id_, timestamp, format_.width, format_.height,
                           format_.bytesperline, captured.bytesused}};
     pool_.input_put(frame);
 }
 
 void Camera::queue_recycled_frames() {
-    // 当前采集链路约定槽号循环递增，帧池按发布顺序回收。
+    // 消费者读完旋转结果后，才允许相机再次使用配对的采集槽。
     const int count = pool_.cnt_need_to_recycle();
-    const auto slot_count = pool_.buf_cnt();
     for (int recycled = 0; recycled < count; ++recycled) {
-        queue_frame(next_recycle_index_, pool_.recycle_one().buf.fd_);
-        if (++next_recycle_index_ == slot_count)
-            next_recycle_index_ = 0;
+        const int output_fd = pool_.recycle_one().buf.fd_;
+        const auto slot = std::find(output_fds_.begin(), output_fds_.end(), output_fd);
+        queue_frame(static_cast<std::uint32_t>(slot - output_fds_.begin()));
     }
 }
 
-void Camera::queue_frame(std::uint32_t index, int buffer_fd) {
+void Camera::queue_frame(std::uint32_t index) {
     v4l2_buffer buffer{};
     buffer.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     buffer.memory = V4L2_MEMORY_DMABUF;
     buffer.index = index;
-    buffer.m.fd = buffer_fd;
+    buffer.m.fd = rotation_slots_.empty() ? output_fds_[index] : rotation_slots_[index].capture_fd;
     buffer.length = format_.sizeimage;
     ::ioctl(fd_, VIDIOC_QBUF, &buffer);
 }
