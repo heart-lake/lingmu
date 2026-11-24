@@ -3,7 +3,7 @@
 #include "CamFrame.h"
 #include "detection_buffer.h"
 #include "manual_control_command.h"
-#include "rtp_packet.h"
+#include "RtpPacket.h"
 #include <cstdint>
 #include <string>
 

@@ -28,7 +28,7 @@ function fixture({ rtp = 500000, originUs = 10000000n } = {}) {
     time = at;
     latency.sample(at, {
       rtpTimestamp: (rtp + Math.round(elapsedMs * 90)) % MODULUS,
-      expectedDisplayTime: Number(originUs) / 1000 + elapsedMs + delay - (offset ?? 9000),
+      presentationTime: Number(originUs) / 1000 + elapsedMs + delay - (offset ?? 9000),
       ...metadata
     });
   }
@@ -39,7 +39,7 @@ function fixture({ rtp = 500000, originUs = 10000000n } = {}) {
   };
 }
 
-test("the first displayed frame uses the transmitted anchor even after initial frames are lost", () => {
+test("the first frame submitted for composition uses the transmitted anchor even after initial frames are lost", () => {
   const { latency, frame, data } = fixture();
   frame(1100, 100);
   assert.equal(latency.state.latestMs, null);
@@ -116,7 +116,10 @@ test("missing frame metadata and invalid clock mappings clear the current value 
   setOffset(9000);
   frame(1130, 130);
   assert.equal(latency.state.latestMs, 50);
-  frame(1140, 140, 50, { expectedDisplayTime: NaN });
+  frame(1140, 140, 50, { presentationTime: undefined, expectedDisplayTime: 1200 });
+  assert.equal(latency.state.latestMs, null);
+  assert.equal(latency.state.points.at(-1).value, null);
+  frame(1145, 145, 50, { presentationTime: NaN });
   assert.equal(latency.state.latestMs, null);
   frame(1150, 150, 50, { rtpTimestamp: MODULUS });
   assert.equal(latency.state.latestMs, null);
@@ -134,6 +137,57 @@ test("negative delay is unavailable rather than zero and following frames still 
   assert.match(latency.state.status, /精度/);
   frame(1200, 200, 35);
   assert.equal(latency.state.latestMs, 35);
+});
+
+test("client latency uses the frame's browser timestamps without capture timing or clock sync", () => {
+  const { latency, data, setOffset } = fixture();
+  const { client } = latency.state;
+  setOffset(null);
+  latency.sample(1000, { receiveTime: 960, presentationTime: 990.5 });
+  assert.equal(client.latestMs, 30.5);
+  assert.equal(latency.state.latestMs, null);
+
+  latency.acceptAnchor(data);
+  latency.sample(1100, { rtpTimestamp: 500000, receiveTime: 1080, presentationTime: 1090 });
+  assert.deepEqual(client.points.at(-1), { at: 1100, value: 10 });
+  assert.equal(latency.state.latestMs, null);
+
+  setOffset(9000);
+  latency.sample(1200, { receiveTime: 1185, presentationTime: 1185 });
+  assert.equal(client.latestMs, 0);
+  assert.equal(latency.state.latestMs, null);
+});
+
+test("client latency requires valid reception and composition times for the same frame", () => {
+  const { latency, frame, data } = fixture();
+  const { client } = latency.state;
+  latency.acceptAnchor(data);
+  frame(1080, 0, 50, { receiveTime: 1035 });
+  assert.equal(client.latestMs, 15);
+  assert.equal(client.latestAt, 1080);
+  assert.equal(latency.state.latestMs, 50);
+
+  frame(1180, 100, 55, { expectedDisplayTime: 1170 });
+  assert.equal(client.latestMs, null);
+  assert.equal(client.latestAt, null);
+  assert.deepEqual(client.points.at(-1), { at: 1180, value: null });
+  assert.equal(latency.state.latestMs, 55);
+
+  frame(1280, 200, 50, { receiveTime: 1225, presentationTime: undefined });
+  assert.equal(client.latestMs, null);
+  assert.equal(latency.state.latestMs, null);
+
+  frame(1380, 300, 60, { receiveTime: 1361 });
+  assert.equal(client.latestMs, null);
+  assert.equal(latency.state.latestMs, 60);
+  frame(1390, 310, 60, { receiveTime: -1 });
+  assert.equal(client.latestMs, null);
+
+  frame(1480, 400, 50, { receiveTime: 1425 });
+  assert.equal(client.latestMs, 25);
+  latency.tick(2480);
+  assert.equal(client.latestMs, null);
+  assert.deepEqual(client.points.at(-1), { at: 2480, value: null });
 });
 
 test("duplicates do not produce additional delay samples and reversed timestamps are rejected", () => {
@@ -215,7 +269,7 @@ test("reset binds a new stream and disposal prevents late frames or anchors from
   assert.deepEqual(latency.state.points, []);
   assert.equal(latency.state.nowMs, 2000);
   assert.equal(latency.acceptAnchor(anchor({ originUs: 11000000n, rtp: 77 })), true);
-  latency.sample(2000, { rtpTimestamp: 77, expectedDisplayTime: 2050 });
+  latency.sample(2000, { rtpTimestamp: 77, presentationTime: 2050 });
   assert.equal(latency.state.latestMs, 50);
   latency.dispose();
   assert.equal(latency.state.anchorReady, false);

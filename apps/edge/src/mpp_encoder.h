@@ -1,6 +1,7 @@
 #pragma once
 
 #include "config.h"
+#include "RtpPacket.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -14,7 +15,7 @@ namespace lingmu {
 
 struct CamFrameMeta;
 
-// 逐帧从 DMA-BUF 编码 YUYV，交付完整 Annex-B H.264 帧。
+// MPP 直接写入按槽号导入的 DMA-BUF；NALU 引用在该输出槽复用前有效。
 class MppEncoder {
 public:
     MppEncoder() = default;
@@ -22,11 +23,13 @@ public:
     MppEncoder(const MppEncoder&) = delete;
     MppEncoder& operator=(const MppEncoder&) = delete;
 
-    void initialize(const VideoSettings& config, const CamFrameMeta& layout);
+    static std::size_t output_capacity(const CamFrameMeta& layout);
+    void initialize(const VideoSettings& config, const CamFrameMeta& layout,
+                    const std::vector<int>& output_fds);
     void log_info() const;
     // 借用 fd 至本对象析构。取得完整帧后可归还采集槽。
-    void encode_dma_buffer(int fd, std::size_t capacity);
-    const std::vector<std::uint8_t>& encoded_frame() const noexcept { return encoded_frame_; }
+    const std::vector<NALUwithStartCode>& encode_dma_buffer(
+        int fd, std::size_t capacity, std::size_t output_slot);
 
 private:
     RK_S32 get_setting(const char* name) const;
@@ -36,7 +39,8 @@ private:
     MppEncCfg settings_ = nullptr;
     MppFrame frame_ = nullptr;
     std::map<int, MppBuffer> input_buffers_;
-    std::vector<std::uint8_t> encoded_frame_;
+    std::vector<MppBuffer> output_buffers_;
+    std::vector<NALUwithStartCode> nals_;
 };
 
 }  // namespace lingmu

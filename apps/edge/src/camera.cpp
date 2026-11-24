@@ -22,7 +22,7 @@ Camera::~Camera() {
  * 
  * @param config 
  */
-void Camera::apply(const VideoSettings& config) {
+CamFrameMeta Camera::apply(const VideoSettings& config) {
     // 配置采集格式和帧率
     v4l2_format format{};
     format.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
@@ -38,6 +38,10 @@ void Camera::apply(const VideoSettings& config) {
     frame_interval.parm.capture.timeperframe = {1, config.fps};
     ::ioctl(fd_, VIDIOC_S_PARM, &frame_interval);
 
+    // 禁止自动曝光通过降低采集帧率延长曝光时间。
+    v4l2_control dynamic_framerate{V4L2_CID_EXPOSURE_AUTO_PRIORITY, 0};
+    ::ioctl(fd_, VIDIOC_S_CTRL, &dynamic_framerate);
+
     v4l2_requestbuffers buffers{};
     buffers.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     buffers.memory = V4L2_MEMORY_DMABUF;
@@ -47,6 +51,7 @@ void Camera::apply(const VideoSettings& config) {
         static_cast<int>(buffers.count), static_cast<int>(format_.sizeimage));
     for (std::uint32_t index = 0; index < capture_fds.size(); ++index)
         queue_frame(index, capture_fds[index]);
+    return {0, 0, format_.width, format_.height, format_.bytesperline, format_.sizeimage};
 }
 
 /**

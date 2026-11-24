@@ -5,6 +5,7 @@
 #include "encoder_module.h"
 #include "logging.h"
 #include "manual_control_command.h"
+#include "mpp_encoder.h"
 #include "server_module.h"
 
 #include <array>
@@ -22,9 +23,13 @@ static void run_edge(const sigset_t& signals) {
     CamFramePool frames(1);
     const int encoder_consumer = frames.register_consumer();
     Camera camera(config.video().device, frames);
-    camera.apply(config.video());
+    const auto layout = camera.apply(config.video());
     DetectionRetPool detections;
     RtpPacketPool packets;
+    const auto output_fds = packets.set_pool(frames.buf_cnt(), MppEncoder::output_capacity(layout));
+    MppEncoder encoder;
+    encoder.initialize(config.video(), layout, output_fds);
+    encoder.log_info();
     ManCtlCmdPool commands;
     const PoolMonitor monitor{frames, packets, detections, commands};
     RtpTimeline timeline;
@@ -37,7 +42,9 @@ static void run_edge(const sigset_t& signals) {
     };
     std::array workers{
         launch("capture", [&] { run_capture(camera, runtime); }),
-        launch("encoder", [&] { run_encoder(frames, encoder_consumer, packets, timeline, runtime); }),
+        launch("encoder", [&] {
+            run_encoder(encoder, frames, encoder_consumer, packets, timeline, runtime);
+        }),
         launch("control", [&] { run_control(detections, commands, runtime); }),
         launch("server", [&] { run_server(packets, commands, timeline, runtime, monitor); }),
     };

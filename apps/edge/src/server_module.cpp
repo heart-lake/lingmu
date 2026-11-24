@@ -23,6 +23,7 @@ void run_server(RtpPacketPool& packets, ManCtlCmdPool& commands,
     const auto& settings = Config::instance().server();
     signaling.listen(settings.bind_address, settings.port);
     auto next_sample = std::chrono::steady_clock::now();
+    constexpr int max_packets_per_dispatch = 300;
     while (!runtime.stopping()) {
         events->dispatch();
         const auto now = std::chrono::steady_clock::now();
@@ -32,13 +33,18 @@ void run_server(RtpPacketPool& packets, ManCtlCmdPool& commands,
                 peer.send_buffer_levels(monitor.sample(network_monotonic_us()));
             next_sample = now + std::chrono::milliseconds(100);
         }
-        auto packet = packets.wait_for(std::chrono::milliseconds(1));
-        for (std::size_t i = 0; packet && i < RtpPacketPool::capacity; ++i) {
-            peer.consume_packet(std::move(*packet), timeline);
-            packet = i + 1 < RtpPacketPool::capacity ? packets.take() : std::nullopt;
+        const int available = packets.water_level();
+        for (int i = 0; i < available && i < max_packets_per_dispatch; ++i) {
+            const auto& packet = packets.output_get(0, peer.playout_delay_id());
+            if (!packet.data)
+                break;
+            peer.consume_packet(packet, timeline);
+            packets.output_put();
         }
         if (!runtime.stopping())
             peer.tick(timeline);
+        if (available == 0)
+            runtime.wait_for(std::chrono::milliseconds(1));
     }
     events->close();
 }

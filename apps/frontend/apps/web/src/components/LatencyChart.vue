@@ -1,12 +1,18 @@
 <script setup>
 import { computed } from "vue";
 
-const props = defineProps({ state: { type: Object, required: true } });
+const props = defineProps({
+  series: { type: Object, required: true },
+  title: { type: String, required: true },
+  description: { type: String, required: true },
+  metricId: { type: String, required: true },
+  nowMs: { type: Number, required: true },
+  windowMs: { type: Number, required: true }
+});
 const plot = { left: 48, top: 24, width: 256, height: 76 };
-const windowMs = computed(() => props.state.windowMs || 30000);
-const visiblePoints = computed(() => props.state.points.filter(point =>
-  Number.isFinite(point.at) && point.at >= props.state.nowMs - windowMs.value &&
-  point.at <= props.state.nowMs));
+const visiblePoints = computed(() => props.series.points.filter(point =>
+  Number.isFinite(point.at) && point.at >= props.nowMs - props.windowMs &&
+  point.at <= props.nowMs));
 const validPoints = computed(() => visiblePoints.value.filter(point =>
   Number.isFinite(point.value) && point.value >= 0));
 const scale = computed(() => {
@@ -21,11 +27,11 @@ const yTicks = computed(() => Array.from(
 ));
 const xTicks = computed(() => [1, 2 / 3, 1 / 3, 0].map(fraction => ({
   x: plot.left + (1 - fraction) * plot.width,
-  label: fraction === 0 ? "现在" : `−${Math.round(windowMs.value * fraction / 1000)} s`
+  label: fraction === 0 ? "现在" : `−${Math.round(props.windowMs * fraction / 1000)} s`
 })));
 
 function x(at) {
-  return plot.left + (at - props.state.nowMs + windowMs.value) / windowMs.value * plot.width;
+  return plot.left + (at - props.nowMs + props.windowMs) / props.windowMs * plot.width;
 }
 
 function y(value) {
@@ -48,20 +54,20 @@ const path = computed(() => {
   return commands.join(" ");
 });
 const lastPoint = computed(() => validPoints.value.at(-1));
-const latestLabel = computed(() => Number.isFinite(props.state.latestMs) && props.state.latestMs >= 0 ?
-  `${props.state.latestMs.toFixed(1)} ms` : "—");
+const latestLabel = computed(() => Number.isFinite(props.series.latestMs) && props.series.latestMs >= 0 ?
+  `${props.series.latestMs.toFixed(1)} ms` : "—");
 </script>
 
 <template>
-  <section class="latency-panel" aria-labelledby="latency-heading">
+  <section class="latency-panel" :aria-labelledby="`${metricId}-heading`">
     <div class="latency-heading-row">
-      <h3 id="latency-heading">采集到预计呈现延迟</h3>
-      <strong id="video-latency" :aria-label="`最新延迟：${latestLabel}`">{{ latestLabel }}</strong>
+      <h3 :id="`${metricId}-heading`">{{ title }}</h3>
+      <strong :id="`video-${metricId}`" :aria-label="`最新${title} ${latestLabel}`">{{ latestLabel }}</strong>
     </div>
-    <svg id="latency-chart" viewBox="0 0 320 128" role="img"
-      aria-labelledby="latency-chart-title latency-chart-description">
-      <title id="latency-chart-title">最近 {{ windowMs / 1000 }} 秒的视频延迟曲线</title>
-      <desc id="latency-chart-description">
+    <svg :id="`${metricId}-chart`" viewBox="0 0 320 128" role="img"
+      :aria-labelledby="`${metricId}-chart-title`" :aria-describedby="`${metricId}-chart-description`">
+      <title :id="`${metricId}-chart-title`">最近 {{ windowMs / 1000 }} 秒的{{ title }}</title>
+      <desc :id="`${metricId}-chart-description`">
         横轴为距现在的秒数，纵轴为延迟毫秒。最新延迟：{{ latestLabel }}。无有效样本时曲线留空。
       </desc>
       <text x="8" y="16" class="axis-label">ms</text>
@@ -84,8 +90,8 @@ const latestLabel = computed(() => Number.isFinite(props.state.latestMs) && prop
       <text v-if="validPoints.length === 0" :x="plot.left + plot.width / 2"
         :y="plot.top + plot.height / 2" text-anchor="middle" class="empty-label">等待有效延迟样本</text>
     </svg>
-    <p id="video-latency-state" role="status">{{ state.status }}</p>
-    <p class="latency-note">呈现延迟估计受启动校时误差影响。</p>
+    <p :id="`video-${metricId}-state`" class="latency-state" role="status">{{ series.status }}</p>
+    <p class="latency-note">{{ description }}</p>
   </section>
 </template>
 
@@ -93,9 +99,9 @@ const latestLabel = computed(() => Number.isFinite(props.state.latestMs) && prop
 .latency-panel { container-type: inline-size; }
 .latency-heading-row { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 8px; flex-wrap: wrap; margin-bottom: 4px; }
 .latency-heading-row h3 { margin: 0; font-size: 1rem; }
-#video-latency { font-size: 1.05rem; color: #1763a6; font-variant-numeric: tabular-nums; }
-#video-latency-state { margin: 4px 0; color: #555; font-size: 0.9rem; }
-#latency-chart { display: block; width: 100%; background: #fafbfc; border: 1px solid #ddd; box-sizing: border-box; }
+.latency-heading-row strong { font-size: 1.05rem; color: #1763a6; font-variant-numeric: tabular-nums; }
+.latency-state { margin: 4px 0; color: #555; font-size: 0.9rem; }
+svg { display: block; width: 100%; background: #fafbfc; border: 1px solid #ddd; box-sizing: border-box; }
 .grid-line { stroke: #e2e6ea; stroke-width: 1; }
 .axis-label { font-size: 13px; fill: #555; }
 .latency-line { fill: none; stroke: #1763a6; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }

@@ -1,11 +1,49 @@
 #include "peer_connection.h"
-#include <algorithm>
+#include <arpa/inet.h>
 #include <chrono>
 #include <spdlog/spdlog.h>
 #include <utility>
 #include <variant>
 
 namespace lingmu {
+namespace {
+constexpr std::uint8_t kPlayoutDelayId = 5;
+constexpr char kPlayoutDelayUri[] = "http://www.webrtc.org/experiments/rtp-hdrext/playout-delay";
+
+bool allows_receive(rtc::Description::Direction direction) {
+    using Direction = rtc::Description::Direction;
+    return direction != Direction::Inactive && direction != Direction::SendOnly;
+}
+
+std::uint8_t negotiated_playout_delay(const rtc::Description& answer, const std::string& video_mid) {
+    for (int i = 0; i < answer.mediaCount(); ++i) {
+        const auto entry = answer.media(i);
+        const auto media = std::get_if<const rtc::Description::Media*>(&entry);
+        if (!media || (*media)->mid() != video_mid || (*media)->type() != "video" || (*media)->isRemoved())
+            continue;
+
+        // 媒体级属性优先，未单列在视频段的 extmap 和方向可以由会话继承。
+        auto video = **media;
+        const bool inherits_extensions = video.extIds().empty();
+        for (const auto& attribute : answer.attributes()) {
+            const bool inherits_direction = video.direction() == rtc::Description::Direction::Unknown &&
+                (attribute == "sendonly" || attribute == "recvonly" ||
+                 attribute == "sendrecv" || attribute == "inactive");
+            if (inherits_direction || (inherits_extensions && attribute.rfind("extmap:", 0) == 0))
+                video.parseSdpLine("a=" + attribute);
+        }
+        if (!allows_receive(video.direction()))
+            return 0;
+        for (const int id : video.extIds()) {
+            const auto* extension = video.extMap(id);
+            if (id == kPlayoutDelayId && extension->uri == kPlayoutDelayUri &&
+                allows_receive(extension->direction))
+                return kPlayoutDelayId;
+        }
+    }
+    return 0;
+}
+}  // namespace
 
 PeerConnection::PeerConnection(std::shared_ptr<NetworkEvents> events,
     std::function<void(const std::string&, std::int64_t)> control)
@@ -68,6 +106,7 @@ void PeerConnection::start_offer() {
     rtc::Description::Video video("video", rtc::Description::Direction::SendOnly);
     video.addH264Codec(kVideoPayloadType,
         "profile-level-id=42c01f;packetization-mode=1;level-asymmetry-allowed=1");
+    video.addExtMap({kPlayoutDelayId, kPlayoutDelayUri});
     video.addSSRC(kVideoSsrc, kVideoCname, "lingmu-stream", "lingmu-video");
     video_track_ = peer_->addTrack(video);
     // 不设置 RTP packetizer；Track 直接发送编码线程已封装的 RTP/服务器生成的 RTCP。
@@ -109,13 +148,17 @@ void PeerConnection::start_offer() {
 }
 
 void PeerConnection::apply_answer(const std::string& sdp) {
-    if (peer_ && peer_->localDescription() && !peer_->remoteDescription())
-        peer_->setRemoteDescription(rtc::Description(sdp, rtc::Description::Type::Answer));
+    if (peer_ && !session_ended_ && peer_->localDescription() && !peer_->remoteDescription()) {
+        rtc::Description answer(sdp, rtc::Description::Type::Answer);
+        playout_delay_id_ = negotiated_playout_delay(answer, video_track_->mid());
+        peer_->setRemoteDescription(std::move(answer));
+    }
 }
 
 void PeerConnection::end_session() noexcept {
     session_ended_ = true;
     connected_ = false;
+    playout_delay_id_ = 0;
 }
 
 bool PeerConnection::transport_closed() const {
@@ -130,13 +173,12 @@ bool PeerConnection::transport_closed() const {
         (performance_monitor_channel_ && performance_monitor_channel_->isClosed());
 }
 
-bool PeerConnection::send_media(const rtc::binary& packet) {
+bool PeerConnection::send_media(const std::byte* data, std::size_t size) {
     if (transport_closed()) {
         end_session();
         return false;
     }
-    video_track_->send(packet);
-    return true;
+    return video_track_->send(data, size);
 }
 
 bool PeerConnection::send_time_calculation(rtc::binary message) {
@@ -219,50 +261,37 @@ bool PeerConnection::prepare_timing(const RtpTimeline& timeline) {
     return true;
 }
 
-void PeerConnection::consume_packet(RtpPacket packet, const RtpTimeline& timeline) {
+void PeerConnection::consume_packet(const RtpPacket& packet, const RtpTimeline& timeline) {
     if (!prepare_timing(timeline)) {
-        frame_.clear();
         expected_sequence_.reset();
         waiting_keyframe_ = true;
         return;
     }
-    const auto sequence = rtp_sequence(packet.data);
-    if (expected_sequence_ && sequence != *expected_sequence_) {
-        frame_.clear();
+    const auto sequence = ntohs(packet.sn);
+    if (expected_sequence_ && sequence != *expected_sequence_)
         waiting_keyframe_ = true;
-    }
     expected_sequence_ = static_cast<std::uint16_t>(sequence + 1);
-    if (packet.frame_start) {
-        if (!frame_.empty())
-            waiting_keyframe_ = true;
-        frame_.clear();
-    } else if (frame_.empty()) {
-        waiting_keyframe_ = true;
-        return;
-    }
-    const bool complete = packet.frame_end;
-    frame_.push_back(std::move(packet));
-    if (!complete)
-        return;
-    if (!waiting_keyframe_ || frame_.front().keyframe) {
-        if (!sent_video_) {
-            // 晚连接也以首个可解码帧为浏览器锚点，避免跨越 RTP 半周期产生歧义。
+
+    // 池在帧尾发布整帧；首个可解码帧从它的第一个包开始发送。
+    if (waiting_keyframe_) {
+        if (!packet.frame_start || !packet.keyframe)
+            return;
+        if (!time_anchor_sent_) {
             auto anchor = *timeline.anchor();
-            anchor.capture_timestamp_us = frame_.front().capture_timestamp_us;
-            anchor.rtp_timestamp = static_cast<std::uint32_t>(
-                read_network_integer(frame_.front().data, 4, 4));
+            anchor.capture_timestamp_us = packet.capture_timestamp_us;
+            anchor.rtp_timestamp = ntohl(packet.timestamp);
             if (!send_time_anchor(anchor))
                 return;
         }
-        for (const auto& part : frame_) {
-            if (!send_media(part.data))
-                return;
-            reports_->record_sent(part.data);
-        }
         waiting_keyframe_ = false;
-        sent_video_ = true;
     }
-    frame_.clear();
+    if (!send_media(packet.data, packet.size)) {
+        waiting_keyframe_ = true;
+        return;
+    }
+    reports_->record_sent(packet.data, packet.size);
+    if (packet.m)
+        sent_video_ = true;
 }
 
 void PeerConnection::receive_feedback(rtc::message_variant data) {
@@ -271,10 +300,10 @@ void PeerConnection::receive_feedback(rtc::message_variant data) {
     const auto* feedback = std::get_if<rtc::binary>(&data);
     if (!feedback || !reports_)
         return;
-    for (const auto& packet : reports_->retransmissions(*feedback)) {
-        if (!send_media(packet))
+    for (const auto* packet : reports_->retransmissions(*feedback)) {
+        if (!send_media(packet->data(), packet->size()))
             return;
-        reports_->record_sent(packet, false);
+        reports_->record_sent(packet->data(), packet->size(), false);
     }
 }
 
@@ -298,7 +327,8 @@ void PeerConnection::tick(const RtpTimeline& timeline) {
         return;
     const auto unix_us = std::chrono::duration_cast<std::chrono::microseconds>(
         std::chrono::system_clock::now().time_since_epoch()).count();
-    if (send_media(reports_->report(now_us, unix_us)))
+    const auto report = reports_->report(now_us, unix_us);
+    if (send_media(report.data(), report.size()))
         last_report_us_ = now_us;
 }
 

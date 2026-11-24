@@ -56,7 +56,7 @@ onBeforeUnmount(() => session.dispose());
     <section class="performance-panel" aria-labelledby="performance-heading">
       <h2 id="performance-heading">性能监控</h2>
       <p id="performance-state" role="status">{{ performanceMonitor.state.status }}</p>
-      <p>水位和帧率曲线显示最近 30 秒，缺失样本处断线。</p>
+      <p>曲线显示最近 30 秒，缺失样本处断线。</p>
       <p>帧水位表示对应消费者尚未处理完的帧数，其他水位表示等待取出的条目数。</p>
       <div class="chart-grid">
         <FrameRateChart :series="frameRates.state.series.video" title="视频帧率"
@@ -65,7 +65,12 @@ onBeforeUnmount(() => session.dispose());
         <FrameRateChart :series="frameRates.state.series.inference" title="推理帧率"
           chart-id="inference-fps-chart" description="按 Edge 完成推理的帧计数。"
           :now-ms="frameRates.state.nowMs" :window-ms="frameRates.state.windowMs" />
-        <LatencyChart :state="videoLatency.state" />
+        <LatencyChart :series="videoLatency.state" title="采集到提交合成的延迟" metric-id="latency"
+          description="延迟估计受启动校时误差影响。"
+          :now-ms="videoLatency.state.nowMs" :window-ms="videoLatency.state.windowMs" />
+        <LatencyChart :series="videoLatency.state.client" title="客户端内延迟" metric-id="client-latency"
+          description="从客户端收到该帧最后一个 RTP 包到浏览器提交合成的时间。"
+          :now-ms="videoLatency.state.nowMs" :window-ms="videoLatency.state.windowMs" />
         <WatermarkChart v-for="buffer in watermarkChartTypes" :key="buffer.key"
           :series="performanceMonitor.state.buffers[buffer.key]" :title="buffer.title"
           :chart-id="`watermark-${buffer.key}`" :now-ms="performanceMonitor.state.nowMs"

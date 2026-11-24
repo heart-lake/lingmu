@@ -1,8 +1,8 @@
 #pragma once
-#include "rtp_packet.h"
+#include "RtpPacket.h"
 #include <deque>
-#include <optional>
 #include <vector>
+#include <rtc/common.hpp>
 
 namespace lingmu {
 
@@ -16,8 +16,9 @@ std::uint16_t rtp_sequence(const rtc::binary& data);
 class RtcpReporter final {
 public:
     explicit RtcpReporter(RtpAnchor anchor) : anchor_(anchor) {}
-    void record_sent(const rtc::binary& packet, bool remember = true);
-    std::vector<rtc::binary> retransmissions(const rtc::binary& feedback) const;
+    void record_sent(const std::byte* packet, std::size_t size, bool remember = true);
+    // 服务器在记录下一个新包前完成本轮重传。
+    std::vector<const rtc::binary*> retransmissions(const rtc::binary& feedback) const;
     rtc::binary report(std::int64_t monotonic_us, std::int64_t unix_us) const;
 private:
     RtpAnchor anchor_;

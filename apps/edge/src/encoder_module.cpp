@@ -1,84 +1,86 @@
 #include "encoder_module.h"
-#include "config.h"
 #include "mpp_encoder.h"
 
-#include <memory>
-#include <rtc/h264rtppacketizer.hpp>
+#include <algorithm>
+#include <random>
 #include <spdlog/spdlog.h>
 
 namespace lingmu {
 
-static bool contains_keyframe(const std::uint8_t* data, std::size_t size) {
+static bool is_decodable_keyframe(const std::vector<NALUwithStartCode>& nals) {
     bool idr = false;
     bool sps = false;
     bool pps = false;
-    for (std::size_t i = 0; i + 3 < size; ++i) {
-        if (data[i] != 0 || data[i + 1] != 0)
-            continue;
-        const std::size_t prefix = data[i + 2] == 1 ? 3 :
-            (i + 4 < size && data[i + 2] == 0 && data[i + 3] == 1 ? 4 : 0);
-        if (prefix != 0) {
-            const auto type = data[i + prefix] & 31;
-            idr = idr || type == 5;
-            sps = sps || type == 7;
-            pps = pps || type == 8;
-        }
+    for (const auto& nal : nals) {
+        const auto type = nal.nal_header & 31;
+        idr |= type == 5;
+        sps |= type == 7;
+        pps |= type == 8;
     }
     return idr && sps && pps;
 }
 
-void run_encoder(CamFramePool& frames, int consumer_id, RtpPacketPool& packets,
-                 RtpTimeline& timeline, Runtime& runtime) {
-    const auto& settings = Config::instance().video();
-    MppEncoder encoder;
-    auto rtp = std::make_shared<rtc::RtpPacketizationConfig>(
-        kVideoSsrc, kVideoCname, kVideoPayloadType, kVideoClockRate);
-    rtc::H264RtpPacketizer packetizer(rtc::NalUnit::Separator::StartSequence, rtp);
-
-    bool initialized = false;
-    std::uint64_t encoded = 0;
-    while (!runtime.stopping()) {
-        const auto& frame = frames.output_get(consumer_id);
-        if (runtime.stopping())
-            break;
-
-        const auto metadata = frame.meta;
-        if (!initialized) {
-            encoder.initialize(settings, metadata);
-            encoder.log_info();
-            initialized = true;
+static void publish_frame(RtpPacketPool& packets, const std::vector<NALUwithStartCode>& nals,
+                          std::uint32_t timestamp, std::int64_t capture_us) {
+    const bool keyframe = is_decodable_keyframe(nals);
+    for (std::size_t i = 0; i < nals.size(); ++i) {
+        auto nal = nals[i];
+        nal.timestamp = timestamp;
+        nal.capture_timestamp_us = capture_us;
+        nal.keyframe = keyframe;
+        const bool last_nal = i + 1 == nals.size();
+        const auto nal_bytes = nal.size - nal.prefix_size;
+        if (nal_bytes <= kRtpPayloadCapacity) {
+            nal.frame_end = last_nal;
+            packets.input_put(nal);
+            continue;
         }
 
-        encoder.encode_dma_buffer(frame.buf.fd_, frame.buf.length);
-        frames.output_put(consumer_id);
-        ++encoded;
+        // FU-A 的两个字节引用原来的 NAL 头，分片仅覆盖其后的码流。
+        const auto body_size = nal_bytes - 1;
+        for (std::size_t offset = 0; offset < body_size; offset += nal.fragment_size) {
+            nal.fragment_offset = offset;
+            nal.fragment_size = std::min(kRtpPayloadCapacity - 2, body_size - offset);
+            nal.frame_end = last_nal && offset + nal.fragment_size == body_size;
+            packets.input_put(nal);
+        }
+    }
+}
 
-        const auto& access_unit = encoder.encoded_frame();
-        if (access_unit.empty())
+void run_encoder(MppEncoder& encoder, CamFramePool& cam_frame_pool, int consumer_id,
+                 RtpPacketPool& rtp_packet_pool, RtpTimeline& timeline, Runtime& runtime) {
+    const std::uint32_t start_timestamp = std::random_device{}();
+    std::size_t output_slot = 0;
+    std::uint64_t encoded = 0;
+    while (!runtime.stopping()) {
+        const auto& cam_frame = cam_frame_pool.output_get(consumer_id);
+        if (cam_frame.buf.fd_ == -1)
+            break;
+        const auto metadata = cam_frame.meta;
+        rtp_packet_pool.input_get();
+        if (runtime.stopping()) {
+            cam_frame_pool.output_put(consumer_id);
+            break;
+        }
+
+        const auto& nals = encoder.encode_dma_buffer(cam_frame.buf.fd_, cam_frame.buf.length,
+                                                     output_slot);
+        cam_frame_pool.output_put(consumer_id);
+        ++encoded;
+        if (nals.empty())
             continue;
 
-        timeline.initialize(metadata.capture_timestamp_us, rtp->startTimestamp);
+        timeline.initialize(metadata.capture_timestamp_us, start_timestamp);
         const auto origin = *timeline.anchor();
         const auto elapsed = static_cast<std::uint64_t>(metadata.capture_timestamp_us -
                                                        origin.capture_timestamp_us);
-        rtp->timestamp = origin.rtp_timestamp + static_cast<std::uint32_t>(
-            (elapsed / 1000000) * kVideoClockRate +
-            (elapsed % 1000000) * kVideoClockRate / 1000000);
-        const auto* begin = reinterpret_cast<const std::byte*>(access_unit.data());
-        rtc::message_vector messages{rtc::make_message(begin, begin + access_unit.size())};
-        packetizer.outgoing(messages, {});
-        const bool keyframe = contains_keyframe(access_unit.data(), access_unit.size());
-        for (std::size_t i = 0; i < messages.size(); ++i) {
-            auto& message = messages[i];
-            RtpPacket packet{std::move(static_cast<rtc::binary&>(*message)), metadata.monotonous_id,
-                             metadata.capture_timestamp_us, keyframe, i == 0,
-                             i + 1 == messages.size()};
-            if (runtime.stopping())
-                break;
-            packets.publish(std::move(packet));
-        }
+        const auto ticks = (elapsed / 1000000) * kVideoClockRate +
+                           (elapsed % 1000000) * kVideoClockRate / 1000000;
+        publish_frame(rtp_packet_pool, nals, origin.rtp_timestamp + static_cast<std::uint32_t>(ticks),
+                      metadata.capture_timestamp_us);
+        output_slot = (output_slot + 1) % rtp_packet_pool.buf_cnt();
     }
-    spdlog::info("Encoder stopped: frames={}", encoded);
+    spdlog::info("Encoder stopped: cam_frame_pool={}", encoded);
 }
 
 }  // namespace lingmu

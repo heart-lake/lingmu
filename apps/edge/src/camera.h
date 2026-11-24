@@ -14,7 +14,7 @@ public:
     explicit Camera(const std::string& device, CamFramePool& pool);
     ~Camera();
 
-    void apply(const VideoSettings& config);
+    CamFrameMeta apply(const VideoSettings& config);
     void start();
     void output_block();
 

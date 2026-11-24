@@ -7,19 +7,25 @@ const POINT_INTERVAL_MS = 100;
 const STALE_MS = 1000;
 const MAX_POINTS = 301;
 const UNSUPPORTED_STATUS = "当前浏览器不支持逐帧延迟测量";
+const WAITING_ANCHOR = "等待视频采集时间基准";
+const WAITING_FRAME = "等待可测量的视频帧";
+
+function createSeries(status) {
+  return { status, latestMs: null, latestAt: null, points: [] };
+}
 
 // time_sync type=5 的固定锚点将该视频连接的采集单调时钟映射到 RTP 时间轴。
 // 这里只采集单帧延迟和绘图点，不对样本计算均值或分位数。
 export function createVideoLatency({ toEdgeTime, now = () => performance.now() } = {}) {
   const state = reactive({
-    status: "等待视频采集时间基准", anchorReady: false,
-    latestMs: null, latestAt: null, points: [], windowMs: 30000, nowMs: now()
+    ...createSeries(WAITING_ANCHOR), client: createSeries(WAITING_FRAME),
+    anchorReady: false, windowMs: 30000, nowMs: now()
   });
+  const seriesList = [state, state.client];
   let anchor = null;
   let lastRtp = null;
   let elapsedTicks = 0;
   let lastFrameAt = null;
-  let lastPointAt = null;
   let ambiguous = false;
   let unsupported = false;
   let disposed = false;
@@ -29,30 +35,36 @@ export function createVideoLatency({ toEdgeTime, now = () => performance.now() }
       return false;
     state.nowMs = Math.max(state.nowMs, at);
     const cutoff = state.nowMs - state.windowMs;
-    let remove = 0;
-    while (remove < state.points.length && state.points[remove].at < cutoff)
-      ++remove;
-    if (remove)
-      state.points.splice(0, remove);
+    for (const series of seriesList) {
+      let remove = 0;
+      while (remove < series.points.length && series.points[remove].at < cutoff)
+        ++remove;
+      if (remove)
+        series.points.splice(0, remove);
+    }
     return true;
   }
 
-  function append(at, value) {
-    state.points.push({ at, value });
-    if (state.points.length > MAX_POINTS)
-      state.points.splice(0, state.points.length - MAX_POINTS);
-    lastPointAt = at;
+  function append(series, at, value) {
+    series.points.push({ at, value });
+    if (series.points.length > MAX_POINTS)
+      series.points.splice(0, series.points.length - MAX_POINTS);
+  }
+
+  function suspendSeries(series, status, at) {
+    series.latestMs = null;
+    series.latestAt = null;
+    series.status = status;
+    if (Number.isFinite(at) && series.points.length && series.points.at(-1).value !== null)
+      append(series, at, null);
   }
 
   function suspend(status = "等待新的视频帧", at = now()) {
     if (disposed)
       return;
     const validTime = advance(at);
-    state.latestMs = null;
-    state.latestAt = null;
-    state.status = unsupported ? UNSUPPORTED_STATUS : status;
-    if (validTime && state.points.length && state.points.at(-1).value !== null)
-      append(state.nowMs, null);
+    for (const series of seriesList)
+      suspendSeries(series, unsupported ? UNSUPPORTED_STATUS : status, validTime ? state.nowMs : null);
   }
 
   function acceptAnchor(data) {
@@ -77,38 +89,58 @@ export function createVideoLatency({ toEdgeTime, now = () => performance.now() }
     anchor = next;
     state.anchorReady = true;
     if (!unsupported)
-      state.status = "等待可测量的视频帧";
+      state.status = WAITING_FRAME;
     return true;
+  }
+
+  function record(series, status, latency, at) {
+    series.latestMs = latency;
+    series.latestAt = at;
+    series.status = status;
+    const previous = series.points.at(-1);
+    if (!previous || previous.value === null || at - previous.at >= POINT_INTERVAL_MS)
+      append(series, at, latency);
   }
 
   function sample(at, metadata) {
     if (disposed)
       return;
     if (!advance(at)) {
-      suspend("视频呈现时间无效");
+      suspend("逐帧回调时间无效");
       return;
     }
     if (unsupported)
       return;
+    const submittedAt = metadata?.presentationTime;
+    if (!Number.isFinite(submittedAt) || submittedAt < 0) {
+      suspend("当前帧缺少有效的提交合成时间", at);
+      return;
+    }
+    const receivedAt = metadata.receiveTime;
+    if (!Number.isFinite(receivedAt) || receivedAt < 0)
+      suspendSeries(state.client, "当前帧缺少有效的收包时间", at);
+    else if (submittedAt < receivedAt)
+      suspendSeries(state.client, "当前帧的提交合成时间早于收包时间", at);
+    else
+      record(state.client, "正在测量客户端内延迟", submittedAt - receivedAt, at);
+
     if (!anchor) {
-      suspend("等待视频采集时间基准", at);
+      suspendSeries(state, WAITING_ANCHOR, at);
       return;
     }
     if (ambiguous) {
-      suspend("视频时间跨度过长，请重新建立连接", at);
+      suspendSeries(state, "视频时间跨度过长，请重新建立连接", at);
       return;
     }
     const rtp = metadata?.rtpTimestamp;
-    const displayAt = metadata?.expectedDisplayTime;
-    if (!Number.isInteger(rtp) || rtp < 0 || rtp >= RTP_MODULUS ||
-        !Number.isFinite(displayAt) || displayAt < 0) {
-      suspend("当前帧缺少有效的呈现时间或 RTP 时间戳", at);
+    if (!Number.isInteger(rtp) || rtp < 0 || rtp >= RTP_MODULUS) {
+      suspendSeries(state, "当前帧缺少有效的 RTP 时间戳", at);
       return;
     }
     const edgeAt = toEdgeTime?.(at);
-    const edgeDisplayAt = toEdgeTime?.(displayAt);
-    if (!Number.isFinite(edgeAt) || !Number.isFinite(edgeDisplayAt)) {
-      suspend("等待有效的启动校时结果", at);
+    const edgeSubmittedAt = toEdgeTime?.(submittedAt);
+    if (!Number.isFinite(edgeAt) || !Number.isFinite(edgeSubmittedAt)) {
+      suspendSeries(state, "等待有效的启动校时结果", at);
       return;
     }
 
@@ -117,16 +149,16 @@ export function createVideoLatency({ toEdgeTime, now = () => performance.now() }
     const gap = lastFrameAt === null ? edgeAt - anchor.originMs : at - lastFrameAt;
     if (gap >= RTP_HALF_PERIOD_MS) {
       ambiguous = true;
-      suspend("视频时间跨度过长，请重新建立连接", at);
+      suspendSeries(state, "视频时间跨度过长，请重新建立连接", at);
       return;
     }
     if (gap < 0) {
-      suspend("视频时间顺序异常，暂不可测量", at);
+      suspendSeries(state, "视频时间顺序异常，暂不可测量", at);
       return;
     }
     const delta = (rtp - (lastRtp ?? anchor.rtp) + RTP_MODULUS) % RTP_MODULUS;
     if (delta >= RTP_MODULUS / 2) {
-      suspend("视频时间戳顺序异常，暂不可测量", at);
+      suspendSeries(state, "视频时间戳顺序异常，暂不可测量", at);
       return;
     }
     if (lastRtp !== null && delta === 0)
@@ -136,25 +168,20 @@ export function createVideoLatency({ toEdgeTime, now = () => performance.now() }
     lastRtp = rtp;
     lastFrameAt = at;
     const captureAt = anchor.originMs + elapsedTicks / 90;
-    const latency = edgeDisplayAt - captureAt;
-    if (!Number.isFinite(latency) || latency < 0) {
-      suspend("延迟估计无效，请检查启动校时精度", at);
-      return;
-    }
-
-    state.latestMs = latency;
-    state.latestAt = at;
-    state.status = "正在测量采集到预计呈现的延迟";
-    if (lastPointAt === null || at - lastPointAt >= POINT_INTERVAL_MS ||
-        state.points.at(-1)?.value === null)
-      append(at, latency);
+    const latency = edgeSubmittedAt - captureAt;
+    if (!Number.isFinite(latency) || latency < 0)
+      suspendSeries(state, "延迟估计无效，请检查启动校时精度", at);
+    else
+      record(state, "正在测量采集到提交合成的延迟", latency, at);
   }
 
   function tick(at = now()) {
     if (disposed || !advance(at))
       return;
-    if (state.latestAt !== null && at - state.latestAt >= STALE_MS)
-      suspend("暂无新的视频帧", at);
+    for (const series of seriesList) {
+      if (series.latestAt !== null && at - series.latestAt >= STALE_MS)
+        suspendSeries(series, "暂无新的视频帧", at);
+    }
   }
 
   function setUnsupported() {
@@ -171,15 +198,12 @@ export function createVideoLatency({ toEdgeTime, now = () => performance.now() }
     lastRtp = null;
     elapsedTicks = 0;
     lastFrameAt = null;
-    lastPointAt = null;
     ambiguous = false;
     unsupported = false;
     state.anchorReady = false;
-    state.latestMs = null;
-    state.latestAt = null;
-    state.points = [];
     state.nowMs = now();
-    state.status = "等待视频采集时间基准";
+    Object.assign(state, createSeries(WAITING_ANCHOR));
+    Object.assign(state.client, createSeries(WAITING_FRAME));
   }
 
   function dispose() {

@@ -5,12 +5,17 @@
 
 namespace lingmu {
 
-std::uint64_t read_network_integer(const rtc::binary& data, std::size_t offset,
-                                   std::size_t size) {
+static std::uint64_t read_network_integer(const std::byte* data, std::size_t offset,
+                                          std::size_t size) {
     std::uint64_t value = 0;
     for (std::size_t i = 0; i < size; ++i)
         value = (value << 8) | std::to_integer<unsigned>(data[offset + i]);
     return value;
+}
+
+std::uint64_t read_network_integer(const rtc::binary& data, std::size_t offset,
+                                   std::size_t size) {
+    return read_network_integer(data.data(), offset, size);
 }
 
 void write_network_integer(rtc::binary& data, std::size_t offset,
@@ -23,25 +28,25 @@ std::uint16_t rtp_sequence(const rtc::binary& data) {
     return static_cast<std::uint16_t>(read_network_integer(data, 2, 2));
 }
 
-void RtcpReporter::record_sent(const rtc::binary& packet, bool remember) {
+void RtcpReporter::record_sent(const std::byte* packet, std::size_t size, bool remember) {
     const auto flags = std::to_integer<unsigned>(packet[0]);
     std::size_t header = 12 + (flags & 15) * 4;
     if (flags & 16) {
         const auto words = read_network_integer(packet, header + 2, 2);
         header += 4 + words * 4;
     }
-    const auto padding = (flags & 32) ? std::to_integer<unsigned>(packet.back()) : 0;
+    const auto padding = (flags & 32) ? std::to_integer<unsigned>(packet[size - 1]) : 0;
     ++packet_count_;
-    octet_count_ += static_cast<std::uint32_t>(packet.size() - header - padding);
+    octet_count_ += static_cast<std::uint32_t>(size - header - padding);
     if (remember) {
         if (history_.size() == 512)
             history_.pop_front();
-        history_.push_back(packet);
+        history_.emplace_back(packet, packet + size);
     }
 }
 
-std::vector<rtc::binary> RtcpReporter::retransmissions(const rtc::binary& feedback) const {
-    std::vector<rtc::binary> result;
+std::vector<const rtc::binary*> RtcpReporter::retransmissions(const rtc::binary& feedback) const {
+    std::vector<const rtc::binary*> result;
     for (std::size_t offset = 0; offset < feedback.size();) {
         if (feedback.size() - offset < 4)
             return {};
@@ -73,7 +78,7 @@ std::vector<rtc::binary> RtcpReporter::retransmissions(const rtc::binary& feedba
                                 return rtp_sequence(packet) == sequence;
                             });
                         if (found != history_.rend())
-                            result.push_back(*found);
+                            result.push_back(&*found);
                     }
                 }
             }

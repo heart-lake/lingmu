@@ -277,7 +277,7 @@ test("disposing cancels pending ICE gathering without waiting for its timeout", 
   assert.equal(session.state.connection.status, "closed");
 });
 
-test("time_sync accepts the type5 anchor after completing startup and computes video latency", async t => {
+test("a video frame yields capture-to-composition and client-only latency", async t => {
   startupClock(t);
   const { session, connect, frames, video, target } = fixture(t);
   const { pc } = await connect();
@@ -299,13 +299,18 @@ test("time_sync accepts the type5 anchor after completing startup and computes v
   frames.delete(id);
   callback(performance.now(), {
     presentedFrames: 2, rtpTimestamp: (0xffffff00 + 4500) >>> 0,
+    receiveTime: performance.now() - 18, presentationTime: performance.now() - 2,
     expectedDisplayTime: performance.now() + 10
   });
-  assert.equal(session.videoLatency.state.latestMs, 60);
-  assert.equal(session.videoLatency.state.points[0].value, 60);
+  assert.equal(session.videoLatency.state.client.latestMs, 16);
+  assert.equal(session.videoLatency.state.client.points[0].value, 16);
+  assert.equal(session.videoLatency.state.latestMs, 48);
+  assert.equal(session.videoLatency.state.points[0].value, 48);
   video.paused = true;
   video.onpause();
   assert.equal(session.videoLatency.state.latestMs, null);
+  assert.equal(session.videoLatency.state.client.latestMs, null);
+  assert.equal(session.videoLatency.state.client.points.at(-1).value, null);
   target.document.visibilityState = "hidden";
   target.emit("visibilitychange");
   target.document.visibilityState = "visible";
@@ -316,6 +321,7 @@ test("time_sync accepts the type5 anchor after completing startup and computes v
   staleMessage({ data: anchor });
   assert.equal(session.videoLatency.state.anchorReady, false);
   assert.equal(session.videoLatency.state.points.length, 0);
+  assert.equal(session.videoLatency.state.client.points.length, 0);
 });
 
 test("startup interruption closes the single peer and ignores stale callbacks", async t => {
@@ -366,6 +372,7 @@ test("a browser without frame callbacks keeps preview and reports latency unavai
   pc.ontrack({ track: { kind: "video" }, streams: [stream] });
   assert.equal(video.srcObject, stream);
   assert.match(session.videoLatency.state.status, /不支持/);
+  assert.match(session.videoLatency.state.client.status, /不支持/);
 });
 
 function presentFrame(frames, presentedFrames) {
