@@ -21,7 +21,7 @@ export function createVideoLatency({ toEdgeTime, now = () => performance.now() }
     ...createSeries(WAITING_ANCHOR),
     client: createSeries(WAITING_FRAME),
     display: createSeries(WAITING_FRAME),
-    anchorReady: false, windowMs: 30000, nowMs: now()
+    anchorReady: false, windowMs: 10000, nowMs: now()
   });
   const seriesList = [state, state.client, state.display];
   let anchor = null;

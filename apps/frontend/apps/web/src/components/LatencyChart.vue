@@ -25,7 +25,7 @@ const yTicks = computed(() => Array.from(
   { length: Math.round(scale.value.maximum / scale.value.step) + 1 },
   (_, index) => index * scale.value.step
 ));
-const xTicks = computed(() => [1, 2 / 3, 1 / 3, 0].map(fraction => ({
+const xTicks = computed(() => [1, 0.8, 0.6, 0.4, 0.2, 0].map(fraction => ({
   x: plot.left + (1 - fraction) * plot.width,
   label: fraction === 0 ? "现在" : `−${Math.round(props.windowMs * fraction / 1000)} s`
 })));

@@ -10,7 +10,7 @@ function createSeries() {
 
 export function createFrameRates({ now = () => performance.now() } = {}) {
   const state = reactive({
-    windowMs: 30000, nowMs: now(),
+    windowMs: 10000, nowMs: now(),
     series: { video: createSeries(), inference: createSeries() }
   });
   const sources = {

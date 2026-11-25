@@ -188,17 +188,17 @@ test("channel or transport loss immediately blanks all current values and reject
   assert.equal(accept(monitor, 1500, snapshot(1500000)), true);
 });
 
-test("history expires after 30 seconds and stays bounded under a burst", () => {
+test("history expires after 10 seconds and stays bounded under a burst", () => {
   const { monitor } = fixture();
   for (let index = 0; index <= 900; ++index)
     accept(monitor, 1000 + index * 100, snapshot(1000000 + index * 100000));
   const series = monitor.state.buffers.frames;
-  assert.equal(series.points.length, 301);
-  assert.equal(series.points[0].at, 61000);
+  assert.equal(series.points.length, 101);
+  assert.equal(series.points[0].at, 81000);
   for (let index = 1; index <= 1000; ++index)
     accept(monitor, 91000 + index, snapshot(91000000 + index));
   assert.equal(series.points.length, 601);
-  monitor.tick(122001);
+  monitor.tick(102001);
   assert.deepEqual(series.points, []);
   assert.equal(series.latestSize, null);
 });

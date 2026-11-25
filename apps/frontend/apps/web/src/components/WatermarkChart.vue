@@ -7,7 +7,7 @@ const props = defineProps({
   title: { type: String, required: true },
   chartId: { type: String, required: true },
   nowMs: { type: Number, required: true },
-  windowMs: { type: Number, default: 30000 }
+  windowMs: { type: Number, default: 10000 }
 });
 const plot = { left: 48, top: 24, width: 256, height: 76 };
 const capacity = computed(() => props.series.capacity);
@@ -17,7 +17,7 @@ const validPoints = computed(() => visiblePoints.value.filter(point =>
   Number.isInteger(point.value) && point.value >= 0));
 const yTicks = computed(() => capacity.value === null ? [] :
   [...new Set([0, 1 / 4, 1 / 2, 3 / 4, 1].map(fraction => Math.floor(capacity.value * fraction)))]);
-const xTicks = computed(() => [1, 2 / 3, 1 / 3, 0].map(fraction => ({
+const xTicks = computed(() => [1, 0.8, 0.6, 0.4, 0.2, 0].map(fraction => ({
   x: plot.left + (1 - fraction) * plot.width,
   label: fraction === 0 ? "现在" : `−${Math.round(props.windowMs * fraction / 1000)} s`
 })));

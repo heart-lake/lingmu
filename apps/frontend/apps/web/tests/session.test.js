@@ -404,7 +404,7 @@ test("video frame rate uses presentation counters and resets when the page is hi
   t.mock.timers.tick(1000);
   presentFrame(frames, 90);
   assert.deepEqual(rates.points.map(({ value }) => value), [30, null, 20]);
-  t.mock.timers.tick(31000);
+  t.mock.timers.tick(13000);
   assert.equal(rates.latestValue, null);
   assert.deepEqual(rates.points, []);
 });

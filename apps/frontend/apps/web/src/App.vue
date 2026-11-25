@@ -56,7 +56,7 @@ onBeforeUnmount(() => session.dispose());
     <section class="performance-panel" aria-labelledby="performance-heading">
       <h2 id="performance-heading">性能监控</h2>
       <p id="performance-state" role="status">{{ performanceMonitor.state.status }}</p>
-      <p>曲线显示最近 30 秒，缺失样本处断线。</p>
+      <p>曲线显示最近 10 秒，缺失样本处断线。</p>
       <p>帧水位表示对应消费者尚未处理完的帧数，其他水位表示等待取出的条目数。</p>
       <div class="chart-grid">
         <FrameRateChart :series="frameRates.state.series.video" title="视频帧率"

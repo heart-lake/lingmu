@@ -279,9 +279,9 @@ test("short suspensions keep the fixed anchor, stale readings disappear, and old
   assert.equal(latency.state.latestMs, null);
   assert.equal(latency.state.nowMs, 2100);
   assert.equal(latency.state.points.at(-1).value, null);
-  latency.tick(32101);
+  latency.tick(12101);
   assert.deepEqual(latency.state.points, []);
-  assert.equal(latency.state.nowMs, 32101);
+  assert.equal(latency.state.nowMs, 12101);
 });
 
 test("plotting is bounded and throttled without throttling the RTP timeline or latest sample", () => {
@@ -290,8 +290,8 @@ test("plotting is bounded and throttled without throttling the RTP timeline or l
   for (let elapsed = 0; elapsed <= 90000; elapsed += 10)
     frame(1000 + elapsed, elapsed, 30 + elapsed / 10000);
   assert.equal(latency.state.latestMs, 39);
-  assert.equal(latency.state.points.length, 301);
-  assert.equal(latency.state.points[0].at, 61000);
+  assert.equal(latency.state.points.length, 101);
+  assert.equal(latency.state.points[0].at, 81000);
   assert.equal(latency.state.points.at(-1).at, 91000);
   frame(91010, 90010, 43);
   assert.equal(latency.state.latestMs, 43);

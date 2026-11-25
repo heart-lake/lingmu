@@ -67,7 +67,7 @@ export function createPerformanceMonitor({ now = () => performance.now(),
   const state = reactive({
     connected: false,
     status: "等待性能监控信道",
-    windowMs: 30000,
+    windowMs: 10000,
     nowMs: now(),
     buffers: Object.fromEntries(BUFFER_TYPES.map(({ key }) => [key, createSeries()]))
   });

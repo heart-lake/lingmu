@@ -28,7 +28,7 @@ const yTicks = computed(() => {
   const step = [1, 2, 5, 10].find(value => value * magnitude >= top / 4) * magnitude;
   return Array.from({ length: Math.ceil(top / step) + 1 }, (_, index) => index * step);
 });
-const xTicks = computed(() => [1, 2 / 3, 1 / 3, 0].map(fraction => ({
+const xTicks = computed(() => [1, 0.8, 0.6, 0.4, 0.2, 0].map(fraction => ({
   x: plot.left + (1 - fraction) * plot.width,
   label: fraction === 0 ? "现在" : `−${Math.round(props.windowMs * fraction / 1000)} s`
 })));
