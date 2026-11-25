@@ -1,15 +1,11 @@
 {
-  "name": "lingmu-windows",
+  "name": "windows",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "main": "main.js",
   "scripts": {
     "dev": "electron ."
-  },
-  "devDependencies": {
-    "electron": "45.3.4",
-    "electron-builder": "26.18.0"
   },
   "build": {
     "extraResources": [
@@ -19,5 +15,9 @@
       }
     ],
     "artifactName": "Lingmu-Setup-${version}-${arch}.${ext}"
+  },
+  "devDependencies": {
+    "electron": "45.4.1",
+    "electron-builder": "26.18.0"
   }
 }
