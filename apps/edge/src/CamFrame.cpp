@@ -84,15 +84,24 @@ void CamFramePool::input_put(const CamFrame& frame) {
     wake_consumers();
 }
 
-const CamFrame& CamFramePool::output_get(int consumer_id) {
-    const int read = read_indices_[consumer_id].load(std::memory_order_relaxed);
+const CamFrame& CamFramePool::output_get(int consumer_id, std::uint32_t max_behind_frames) {
+    auto& read_index = read_indices_[consumer_id];
+    int read = read_index.load(std::memory_order_relaxed);
     for (;;) {
         // 先采样通知序号，避免错过检查游标到睡眠之间的发布或关闭。
         const auto observed = notification_.load(std::memory_order_acquire);
         if (closed())
             return end_frame_;
-        if (read != write_index_.load(std::memory_order_acquire))
+        const int behind = cursor_distance(write_index_.load(std::memory_order_acquire), read);
+        if (behind != 0) {
+            if (static_cast<std::uint32_t>(behind) > max_behind_frames) {
+                const auto advanced = static_cast<std::int64_t>(read) + behind / 2;
+                read = static_cast<int>(advanced % cursor_modulus_);
+                // 回收方可处理被跳过的帧，当前帧仍由读游标保护。
+                read_index.store(read, std::memory_order_release);
+            }
             return container_[read % buf_cnt()];
+        }
 
         ::syscall(SYS_futex, reinterpret_cast<std::uint32_t*>(&notification_),
                   FUTEX_WAIT_PRIVATE, observed, nullptr, nullptr, 0);

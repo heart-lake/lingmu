@@ -23,7 +23,7 @@
   "detector": {
     "confidence_threshold": 0.8,
     "max_behind_frames": 4,
-    "model": "assets/models/yolov8n_fp.rknn",
+    "model": "assets/models/yolov8n_i8.rknn",
     "nms_threshold": 0.45,
     "target": "person"
   },

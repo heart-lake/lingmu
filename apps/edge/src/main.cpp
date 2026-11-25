@@ -2,6 +2,7 @@
 #include "capture_module.h"
 #include "config.h"
 #include "controller_module.h"
+#include "detector_module.h"
 #include "encoder_module.h"
 #include "logging.h"
 #include "manual_control_command.h"
@@ -20,8 +21,9 @@ namespace lingmu {
 static void run_edge(const sigset_t& signals) {
     auto& config = Config::instance();
     config.log_info();
-    CamFramePool frames(1);
+    CamFramePool frames(2);
     const int encoder_consumer = frames.register_consumer();
+    const int detector_consumer = frames.register_consumer();
     Camera camera(config.video().device, frames);
     const auto layout = camera.apply(config.video());
     DetectionRetPool detections;
@@ -45,6 +47,9 @@ static void run_edge(const sigset_t& signals) {
         launch("encoder", [&] {
             run_encoder(encoder, frames, encoder_consumer, packets, timeline, runtime);
         }),
+        launch("detector", [&] {
+            run_inference(frames, detector_consumer, layout, detections, runtime);
+        }),
         launch("control", [&] { run_control(detections, commands, runtime); }),
         launch("server", [&] { run_server(packets, commands, timeline, runtime, monitor); }),
     };
@@ -53,11 +58,11 @@ static void run_edge(const sigset_t& signals) {
     sigwait(&signals, &signal);
     runtime.stop();
     frames.close();
-    detections.close();
     packets.close();
     commands.close();
     for (auto& worker : workers)
         worker.join();
+    detections.close();
 }
 
 }  // namespace lingmu

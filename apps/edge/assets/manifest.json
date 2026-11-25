@@ -16,11 +16,12 @@
     "sha256": "fb4914d123d97c440cd127ef0e98d4bdc68cd88e2683657528928b4a34014e16"
   },
   "rknn": {
-    "path": "assets/models/yolov8n_fp.rknn",
-    "sha256": "2e228e907ede9b956ed0eeb600ae51875fbb57aaa7753674b410e5d5ca31a87c",
+    "path": "assets/models/yolov8n_i8.rknn",
+    "sha256": "c4c513147514304eddf012aeb7b51dddad5508c41af0c84c950e369831f4e057",
     "toolkit2_version": "==2.3.0",
     "target_platform": "rk3588",
-    "dtype": "fp",
-    "conversion_script": "tools/convert_yolov8.py"
+    "dtype": "i8",
+    "conversion_script": "tools/convert_yolov8.py",
+    "calibration_dataset": "datasets/COCO/coco_subset_20.txt"
   }
 }

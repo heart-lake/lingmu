@@ -3,6 +3,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 namespace lingmu {
@@ -85,8 +86,10 @@ public:
     /**
      * @brief 阻塞等待该消费者的下一帧，引用有效到对应的 output_put
      * @details 池关闭时返回 fd 为 -1 的结束帧，无须调用 output_put
+     * @param max_behind_frames 待读帧数超过此值时跳过其中一半，默认逐帧读取
      */
-    const CamFrame& output_get(int consumer_id);
+    const CamFrame& output_get(
+        int consumer_id, std::uint32_t max_behind_frames = std::numeric_limits<std::uint32_t>::max());
     /**
      * @brief 完成读取后释放当前帧，每个消费者一次只能持有一帧
      */

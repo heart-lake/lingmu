@@ -19,7 +19,7 @@ DEFAULT_QUANT = True
 
 def parse_arg():
     if len(sys.argv) < 3:
-        print("Usage: python3 {} onnx_model_path [platform] [dtype(optional)] [output_rknn_path(optional)]".format(sys.argv[0]));
+        print(f"Usage: uv run {sys.argv[0]} onnx_model_path platform [dtype] [output_rknn_path]")
         print("       platform choose from [rk3562,rk3566,rk3568,rk3576,rk3588,rk1808,rv1109,rv1126]")
         print("       dtype choose from [i8, fp] for [rk3562,rk3566,rk3568,rk3576,rk3588]")
         print("       dtype choose from [u8, fp] for [rk1808,rv1109,rv1126]")
