@@ -1,4 +1,5 @@
 {
+  "name": "lingmu-client-page",
   "type": "module",
   "scripts": {
     "dev": "vite",

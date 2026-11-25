@@ -3,8 +3,8 @@ import { app, BrowserWindow } from "electron";
 
 app.on("ready", () => {
   const webRoot = app.isPackaged
-    ? path.join(process.resourcesPath, "web")
-    : path.join(import.meta.dirname, "../web/dist");
+    ? path.join(process.resourcesPath, "resources")
+    : path.join(import.meta.dirname, "node_modules/lingmu-client-page/dist");
 
   const window = new BrowserWindow();
   window.loadFile(path.join(webRoot, "index.html"), {
