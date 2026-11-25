@@ -1,0 +1,10 @@
+{
+  "appId": "com.example.lingmu",
+  "appName": "灵目",
+  "webDir": "node_modules/lingmu-client-page/dist",
+  "server": {
+    "androidScheme": "http",
+    "appStartPath": "/index.html?signalingUrl=ws%3A%2F%2F192.168.31.2%3A8081",
+    "cleartext": true
+  }
+}
