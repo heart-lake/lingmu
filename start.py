@@ -67,7 +67,7 @@ def main():
     processes = []
     try:
         services = (
-            ("前端 Server", [pnpm, "start"], ROOT / "apps" / "frontend"),
+            ("前端 Server", [pnpm, "run", "dev:browser"], ROOT / "apps" / "frontend"),
             ("Edge", [str(edge)], edge_directory),
         )
         for name, command, directory in services:

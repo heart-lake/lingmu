@@ -12,7 +12,7 @@ const DIRECTION_KEYS = new Map([
   ["ArrowRight", "right"]
 ]);
 
-export function createControlPanel({ send, timers = globalThis }) {
+export function createControlPanel({ send, timers = globalThis, keyboardEnabled = () => true }) {
   const state = reactive({
     connected: false,
     mode: "",
@@ -149,8 +149,8 @@ export function createControlPanel({ send, timers = globalThis }) {
   }
 
   function keydown(event) {
-    if (!DIRECTION_KEYS.has(event.key) || event.repeat ||
-        event.target?.closest?.("input, textarea, select, [contenteditable]:not([contenteditable='false'])"))
+    if (event.defaultPrevented || !keyboardEnabled() || !DIRECTION_KEYS.has(event.key) || event.repeat ||
+        event.target?.closest?.("input, textarea, select, [role='tab'], [contenteditable]:not([contenteditable='false'])"))
       return;
 
     if (state.padEnabled)

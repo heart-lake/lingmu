@@ -8,9 +8,9 @@ import { createPerformanceMonitor } from "./performance_monitor.js";
 import { createFrameRates } from "./frame_rates.js";
 
 // Vue 只追踪显示状态；连接、媒体轨道和 DOM 元素保留为原生对象。
-export function createConsoleSession() {
+export function createConsoleSession({ controlKeyboardEnabled } = {}) {
   const state = reactive({
-    connection: { status: "未创建", offer: "", answer: "", disabled: false },
+    connection: { status: "未连接", disabled: false },
     videoState: "未接收视频",
     videoStats: "等待视频帧",
     controlState: "未建立",
@@ -41,7 +41,7 @@ export function createConsoleSession() {
     }
   }
 
-  const controlPanel = createControlPanel({ send: sendControlText });
+  const controlPanel = createControlPanel({ send: sendControlText, keyboardEnabled: controlKeyboardEnabled });
   const tuningPanel = createTuningPanel({ send: sendControlText });
   const frameRates = createFrameRates();
   const performanceMonitor = createPerformanceMonitor({
@@ -410,11 +410,15 @@ export function createConsoleSession() {
     pc.ontrack = event => receiveVideoTrack(pc, event);
     pc.ondatachannel = event => receiveChannel(pc, event);
 
-    await pc.setRemoteDescription(payload);
+    await pc.setRemoteDescription(payload).catch(error => {
+      throw new Error("设置远端描述失败：" + error.name, { cause: error });
+    });
     requireActiveConnection(connection, pc);
     const localAnswer = await pc.createAnswer();
     requireActiveConnection(connection, pc);
-    await pc.setLocalDescription(localAnswer);
+    await pc.setLocalDescription(localAnswer).catch(error => {
+      throw new Error("设置本地描述失败：" + error.name, { cause: error });
+    });
     requireActiveConnection(connection, pc);
     await waitForIceGathering(connection, pc);
     requireActiveConnection(connection, pc);
@@ -424,8 +428,7 @@ export function createConsoleSession() {
       throw new Error("未生成有效的本地 answer");
 
     sendSignal(connection.socket, { type: "answer", sdp: description.sdp });
-    connection.view.answer = description.sdp;
-    show("已发送包含完整 ICE 候选的 answer，等待 WebRTC 连接建立");
+    show("已发送协商响应，等待 WebRTC 连接建立");
   }
 
   async function receiveMessage(connection, text) {
@@ -434,7 +437,12 @@ export function createConsoleSession() {
       return;
 
     try {
-      const message = JSON.parse(text);
+      let message;
+      try {
+        message = JSON.parse(text);
+      } catch {
+        throw new Error("收到的信令消息不是有效的 JSON");
+      }
       if (!message || typeof message !== "object" || Array.isArray(message))
         throw new Error("消息必须是 JSON 对象");
 
@@ -451,8 +459,7 @@ export function createConsoleSession() {
       }
 
       connection.offerReceived = true;
-      connection.view.offer = message.sdp;
-      show("已收到 offer，正在生成 answer");
+      show("已收到设备响应，正在协商 WebRTC 连接");
       await answerOffer(connection, message);
     } catch (error) {
       if (pageClosing || connection.stopped)
@@ -482,6 +489,7 @@ export function createConsoleSession() {
     // 一个页面会话只建立一次连接，视频与三个 DataChannel 共用此连接。
     connection.requestSent = true;
     connection.view.disabled = true;
+    connection.view.status = "connecting";
     try {
       connection.socket = connectSignaling({
         onOpen: () => {
@@ -491,7 +499,7 @@ export function createConsoleSession() {
           show("已连接信令端点");
           try {
             sendSignal(connection.socket, { type: "request" });
-            show("已请求连接，等待 offer");
+            show("已请求连接，等待设备响应");
           } catch (error) {
             closePeerConnection(connection, "failed");
             show("发送连接请求失败：" + error.message);
