@@ -1,4 +1,5 @@
 #pragma once
+#include "detection_result.h"
 #include "network_events.h"
 #include "rtcp_reporter.h"
 #include "RtpPacket.h"
@@ -10,7 +11,7 @@
 
 namespace lingmu {
 
-// 单个连接承载视频 Track、手动控制、时间计算和性能监控；所有方法由服务器线程调用。
+// 单个连接承载视频 Track、手动控制、时间计算、性能监控和检测结果；所有方法由服务器线程调用。
 class PeerConnection final {
 public:
     PeerConnection(std::shared_ptr<NetworkEvents> events,
@@ -29,6 +30,8 @@ public:
     void tick(const RtpTimeline& timeline);
     // 无序、零重传；尚未发送完的旧采样存在时跳过本次采样。
     void send_buffer_levels(const std::string& message);
+    bool can_send_detection() const;
+    void send_detection(const DetectionResult& detection);
 private:
     bool prepare_timing(const RtpTimeline& timeline);
     bool transport_closed() const;
@@ -46,6 +49,7 @@ private:
     std::shared_ptr<rtc::DataChannel> manual_control_channel_;
     std::shared_ptr<rtc::DataChannel> performance_monitor_channel_;
     std::shared_ptr<rtc::DataChannel> time_calculation_channel_;
+    std::shared_ptr<rtc::DataChannel> detection_channel_;
     bool time_probe_answered_ = false;
     std::optional<std::uint32_t> time_completion_id_;
     bool time_anchor_sent_ = false;

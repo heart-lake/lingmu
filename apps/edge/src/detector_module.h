@@ -7,6 +7,7 @@
 namespace lingmu {
 
 void run_inference(CamFramePool& frames, int consumer_id, const CamFrameMeta& layout,
-                   DetectionRetPool& detections, Runtime& runtime);
+                   DetectionRetPool& detections, DetectionPreviewBuffer& preview_detections,
+                   Runtime& runtime);
 
 }  // namespace lingmu

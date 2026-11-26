@@ -1,6 +1,7 @@
 #include "peer_connection.h"
 #include <arpa/inet.h>
 #include <chrono>
+#include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
 #include <utility>
 #include <variant>
@@ -69,6 +70,8 @@ PeerConnection::~PeerConnection() {
         performance_monitor_channel_->close();
     if (time_calculation_channel_)
         time_calculation_channel_->close();
+    if (detection_channel_)
+        detection_channel_->close();
     if (peer_)
         peer_->close();
 }
@@ -138,13 +141,15 @@ void PeerConnection::start_offer() {
         events->post([this] { end_session(); });
     });
 
-    rtc::DataChannelInit performance_options;
-    performance_options.reliability.unordered = true;
-    performance_options.reliability.maxRetransmits = 0;
-    performance_monitor_channel_ = peer_->createDataChannel("性能监控", performance_options);
+    rtc::DataChannelInit telemetry_options;
+    telemetry_options.reliability.unordered = true;
+    telemetry_options.reliability.maxRetransmits = 0;
+    performance_monitor_channel_ = peer_->createDataChannel("性能监控", telemetry_options);
     performance_monitor_channel_->onClosed([this, events = events_] { events->post([this] { end_session(); }); });
+    // 检测结果是可选通道，旧客户端拒绝时仍保留视频和控制。
+    detection_channel_ = peer_->createDataChannel("检测结果", telemetry_options);
     peer_->setLocalDescription(rtc::Description::Type::Offer);
-    spdlog::info("PeerConnection created: control, H.264 video, time_sync and 性能监控");
+    spdlog::info("PeerConnection created: control, H.264 video, time_sync, 性能监控 and 检测结果");
 }
 
 void PeerConnection::apply_answer(const std::string& sdp) {
@@ -317,6 +322,33 @@ void PeerConnection::send_buffer_levels(const std::string& message) {
     if (!performance_monitor_channel_->isOpen() || performance_monitor_channel_->bufferedAmount() != 0)
         return;
     performance_monitor_channel_->send(message);
+}
+
+bool PeerConnection::can_send_detection() const {
+    return connected_ && detection_channel_->isOpen() && detection_channel_->bufferedAmount() == 0;
+}
+
+void PeerConnection::send_detection(const DetectionResult& detection) {
+    auto boxes = nlohmann::json::array();
+    for (const auto& box : detection.boxes) {
+        boxes.push_back({
+            {"left", box.left},
+            {"top", box.top},
+            {"right", box.right},
+            {"bottom", box.bottom},
+            {"score", box.score},
+        });
+    }
+    const nlohmann::json message{
+        {"type", "detection"},
+        {"frame_id", detection.frame_id},
+        {"capture_timestamp_us", detection.capture_timestamp_us},
+        {"image_width", detection.image_width},
+        {"image_height", detection.image_height},
+        {"target", detection.target},
+        {"boxes", std::move(boxes)},
+    };
+    detection_channel_->send(message.dump());
 }
 
 void PeerConnection::tick(const RtpTimeline& timeline) {

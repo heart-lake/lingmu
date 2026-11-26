@@ -9,6 +9,9 @@
 
 namespace lingmu {
 
+// 预览只消费最新的推理结果，独立于自动跟踪队列。
+using DetectionPreviewBuffer = Buffer<DetectionResult, 1>;
+
 class DetectionRetPool final : public Buffer<DetectionResult> {
 public:
     bool publish(DetectionResult result) {

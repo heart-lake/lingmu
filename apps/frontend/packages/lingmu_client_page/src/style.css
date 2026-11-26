@@ -156,6 +156,40 @@ button:disabled { cursor: default; }
   height: 100%;
   object-fit: contain;
 }
+.video-detection-layer {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  overflow: hidden;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.video-detection-box {
+  position: absolute;
+  top: var(--detection-top);
+  left: var(--detection-left);
+  width: var(--detection-width);
+  height: var(--detection-height);
+  border: 2px solid #6ce6ac;
+  box-shadow: 0 0 0 1px #16362b;
+}
+.video-detection-confidence {
+  --label-width: 4em;
+  --label-height: 1.5em;
+  position: absolute;
+  top: clamp(0px, var(--detection-top), calc(100% - var(--label-height)));
+  left: clamp(0px, var(--detection-left), calc(100% - var(--label-width)));
+  display: grid;
+  place-items: center;
+  width: min(100%, var(--label-width));
+  height: min(100%, var(--label-height));
+  border-radius: 3px;
+  color: #effff6;
+  background: #16362b;
+  font-size: 0.75rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
 .video-placeholder {
   position: absolute;
   top: 50%;

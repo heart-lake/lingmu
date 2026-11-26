@@ -10,6 +10,7 @@
 namespace lingmu {
 
 void run_server(RtpPacketPool& packets, ManCtlCmdPool& commands,
+                DetectionPreviewBuffer& preview_detections,
                 RtpTimeline& timeline, Runtime& runtime, const PoolMonitor& monitor) {
     const auto events = std::make_shared<NetworkEvents>();
     PeerConnection peer(events, [&commands](const std::string& text, std::int64_t received_us) {
@@ -41,8 +42,13 @@ void run_server(RtpPacketPool& packets, ManCtlCmdPool& commands,
             peer.consume_packet(packet, timeline);
             packets.output_put();
         }
-        if (!runtime.stopping())
+        if (!runtime.stopping()) {
             peer.tick(timeline);
+            if (peer.can_send_detection()) {
+                if (const auto detection = preview_detections.take())
+                    peer.send_detection(*detection);
+            }
+        }
         if (available == 0)
             runtime.wait_for(std::chrono::milliseconds(1));
     }

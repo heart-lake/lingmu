@@ -6,6 +6,9 @@ import { createClockSync } from "./clock_sync.js";
 import { createVideoLatency } from "./video_latency.js";
 import { createPerformanceMonitor } from "./performance_monitor.js";
 import { createFrameRates } from "./frame_rates.js";
+import { parseDetection } from "./detection.js";
+
+const DETECTION_STALE_MS = 500;
 
 // Vue 只追踪显示状态；连接、媒体轨道和 DOM 元素保留为原生对象。
 export function createConsoleSession({ controlKeyboardEnabled } = {}) {
@@ -14,13 +17,15 @@ export function createConsoleSession({ controlKeyboardEnabled } = {}) {
     videoState: "未接收视频",
     videoStats: "等待视频帧",
     controlState: "未建立",
+    detection: null,
     output: ""
   });
 
   const connection = {
     view: state.connection, requestSent: false, offerReceived: false,
     stopped: false, pc: null, socket: null, cancelIceGathering: null,
-    controlChannel: null, timeChannel: null, performanceChannel: null, receivedTrack: null
+    controlChannel: null, timeChannel: null, performanceChannel: null, detectionChannel: null,
+    receivedTrack: null
   };
   let video = null;
   let mounted = false;
@@ -64,12 +69,20 @@ export function createConsoleSession({ controlKeyboardEnabled } = {}) {
 
   let pageClosing = false;
   let videoTrack = null;
+  let videoPlaying = false;
   let videoFrameCallback = null;
   let videoStatsTimer = null;
   let videoLatencyTimer = null;
+  let detectionTimer = null;
 
   function show(text) {
     state.output += text + "\n";
+  }
+
+  function clearDetection() {
+    clearTimeout(detectionTimer);
+    detectionTimer = null;
+    state.detection = null;
   }
 
   function stopVideoStatistics() {
@@ -86,8 +99,9 @@ export function createConsoleSession({ controlKeyboardEnabled } = {}) {
     if (!video)
       return;
 
+    videoPlaying = false;
     stopVideoStatistics();
-    suspendVideoStatistics("等待视频帧");
+    suspendVideoPresentation("等待视频帧");
 
     if (videoTrack) {
       videoTrack.onunmute = null;
@@ -106,7 +120,8 @@ export function createConsoleSession({ controlKeyboardEnabled } = {}) {
     state.videoStats = "等待视频帧";
   }
 
-  function suspendVideoStatistics(status) {
+  function suspendVideoPresentation(status) {
+    clearDetection();
     videoLatency.suspend(status);
     frameRates.suspendVideo();
   }
@@ -190,19 +205,23 @@ export function createConsoleSession({ controlKeyboardEnabled } = {}) {
     state.videoState = "已添加视频轨道，等待视频数据";
 
     video.onplaying = () => {
+      videoPlaying = true;
       state.videoState = "正在播放";
     };
     video.onwaiting = () => {
+      videoPlaying = false;
       state.videoState = "等待视频数据";
-      suspendVideoStatistics("等待视频数据");
+      suspendVideoPresentation("等待视频数据");
     };
     video.onpause = () => {
+      videoPlaying = false;
       state.videoState = "已暂停";
-      suspendVideoStatistics("视频已暂停");
+      suspendVideoPresentation("视频已暂停");
     };
     video.onerror = () => {
+      videoPlaying = false;
       state.videoState = "视频播放错误";
-      suspendVideoStatistics("视频播放错误");
+      suspendVideoPresentation("视频播放错误");
       show("视频播放错误：" + (video.error?.message || "未知错误"));
     };
     track.onunmute = () => {
@@ -211,7 +230,7 @@ export function createConsoleSession({ controlKeyboardEnabled } = {}) {
     };
     track.onmute = () => {
       state.videoState = "视频轨道暂时没有数据";
-      suspendVideoStatistics("视频轨道暂时没有数据");
+      suspendVideoPresentation("视频轨道暂时没有数据");
     };
     track.onended = () => {
       clearVideo();
@@ -248,7 +267,7 @@ export function createConsoleSession({ controlKeyboardEnabled } = {}) {
     videoLatency.reset();
     performanceMonitor.setConnected(false);
     performanceMonitor.setTransportAvailable(false);
-    for (const key of ["controlChannel", "timeChannel", "performanceChannel"]) {
+    for (const key of ["controlChannel", "timeChannel", "performanceChannel", "detectionChannel"]) {
       const channel = connection[key];
       connection[key] = null;
       if (!channel)
@@ -362,6 +381,45 @@ export function createConsoleSession({ controlKeyboardEnabled } = {}) {
       clockSync.attach(channel);
       return;
     }
+    if (channel.label === "检测结果" && !connection.detectionChannel) {
+      connection.detectionChannel = channel;
+      let lastFrameId = -1;
+      const active = () => connection.pc === pc && connection.detectionChannel === channel && !pageClosing;
+      const detach = () => {
+        if (!active())
+          return;
+
+        connection.detectionChannel = null;
+        channel.onclose = null;
+        channel.onerror = null;
+        channel.onmessage = null;
+        clearDetection();
+        channel.close();
+      };
+      channel.onclose = detach;
+      channel.onerror = detach;
+      channel.onmessage = event => {
+        if (!active() || channel.readyState !== "open")
+          return;
+
+        const detection = parseDetection(event.data);
+        if (!detection || detection.frame_id <= lastFrameId)
+          return;
+
+        lastFrameId = detection.frame_id;
+        if (!videoPlaying || !videoTrack || !isVideoPresenting(pc, videoTrack))
+          return;
+        if (detection.boxes.length === 0) {
+          clearDetection();
+          return;
+        }
+
+        clearTimeout(detectionTimer);
+        state.detection = detection;
+        detectionTimer = setTimeout(clearDetection, DETECTION_STALE_MS);
+      };
+      return;
+    }
     if (channel.label !== "control" || connection.controlChannel) {
       channel.close();
       return;
@@ -403,7 +461,7 @@ export function createConsoleSession({ controlKeyboardEnabled } = {}) {
         return;
 
       if (pc.connectionState !== "connected")
-        suspendVideoStatistics("视频连接中断，等待恢复");
+        suspendVideoPresentation("视频连接中断，等待恢复");
       if (pc.connectionState === "failed" || pc.connectionState === "closed")
         closePeerConnection(connection, pc.connectionState);
     };
@@ -486,7 +544,7 @@ export function createConsoleSession({ controlKeyboardEnabled } = {}) {
     if (!mounted || pageClosing || connection.requestSent || connection.view.disabled)
       return;
 
-    // 一个页面会话只建立一次连接，视频与三个 DataChannel 共用此连接。
+    // 一个页面会话只建立一次连接，视频与四个 DataChannel 共用此连接。
     connection.requestSent = true;
     connection.view.disabled = true;
     connection.view.status = "connecting";
@@ -521,7 +579,7 @@ export function createConsoleSession({ controlKeyboardEnabled } = {}) {
   function updateVisibility() {
     clockSync.setVisible(visibilityTarget?.visibilityState !== "hidden");
     if (visibilityTarget?.visibilityState === "hidden")
-      suspendVideoStatistics("页面已隐藏，暂停统计");
+      suspendVideoPresentation("页面已隐藏，暂停统计");
   }
 
   function mount(videoElement, target = window) {

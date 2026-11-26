@@ -27,10 +27,41 @@ const clockLabels = {
 
 const activeSection = ref("live");
 const video = ref(null);
-const videoDimensions = ref("");
+const videoFrame = ref(null);
+const videoSize = ref(null);
+const videoFrameSize = ref(null);
+let videoFrameObserver;
+
 const session = createConsoleSession({ controlKeyboardEnabled: () => activeSection.value === "live" });
 const { state, controlPanel, tuningPanel, clockSync, videoLatency, performanceMonitor, frameRates } = session;
 const { chartTypes: watermarkChartTypes } = performanceMonitor;
+
+const videoDimensions = computed(() => videoSize.value && `${videoSize.value.width} × ${videoSize.value.height}`);
+const detectionLayerStyle = computed(() => {
+  const source = videoSize.value;
+  const frame = videoFrameSize.value;
+  if (!source || !frame?.width || !frame.height)
+    return null;
+
+  const scale = Math.min(frame.width / source.width, frame.height / source.height);
+  return { width: `${source.width * scale}px`, height: `${source.height * scale}px` };
+});
+const detectionBoxes = computed(() => {
+  const detection = state.detection;
+  if (!detection)
+    return [];
+
+  const { image_width: width, image_height: height, boxes } = detection;
+  return boxes.map(({ left, top, right, bottom, score }) => ({
+    style: {
+      "--detection-left": `${left / width * 100}%`,
+      "--detection-top": `${top / height * 100}%`,
+      "--detection-width": `${(right - left) / width * 100}%`,
+      "--detection-height": `${(bottom - top) / height * 100}%`
+    },
+    confidence: `${(score * 100).toFixed(1)}%`
+  }));
+});
 
 const connectionText = computed(() => connectionLabels[state.connection.status] ?? state.connection.status);
 const controlText = computed(() => controlLabels[state.controlState] ?? state.controlState);
@@ -74,11 +105,21 @@ function navigateSections(event) {
 
 function updateVideoDimensions(event) {
   const { videoWidth, videoHeight } = event.currentTarget;
-  videoDimensions.value = videoWidth && videoHeight ? `${videoWidth} × ${videoHeight}` : "";
+  videoSize.value = videoWidth && videoHeight ? { width: videoWidth, height: videoHeight } : null;
 }
 
-onMounted(() => session.mount(video.value));
-onBeforeUnmount(() => session.dispose());
+onMounted(() => {
+  videoFrameObserver = new ResizeObserver(([entry]) => {
+    const { width, height } = entry.contentRect;
+    videoFrameSize.value = { width, height };
+  });
+  videoFrameObserver.observe(videoFrame.value);
+  session.mount(video.value);
+});
+onBeforeUnmount(() => {
+  videoFrameObserver.disconnect();
+  session.dispose();
+});
 </script>
 
 <template>
@@ -115,10 +156,17 @@ onBeforeUnmount(() => session.dispose());
           <h2 id="video-heading">实时画面</h2>
           <span v-if="videoDimensions" class="console-muted">{{ videoDimensions }}</span>
         </div>
-        <div class="video-frame">
+        <div ref="videoFrame" class="video-frame">
           <video id="video" ref="video" controls autoplay playsinline muted
-            @loadedmetadata="updateVideoDimensions" @resize="updateVideoDimensions" @emptied="videoDimensions = ''">
+            @loadedmetadata="updateVideoDimensions" @resize="updateVideoDimensions" @emptied="videoSize = null">
           </video>
+          <div v-if="detectionLayerStyle && detectionBoxes.length" class="video-detection-layer"
+            :style="detectionLayerStyle" aria-hidden="true">
+            <div v-for="(box, index) in detectionBoxes" :key="index" :style="box.style">
+              <div class="video-detection-box"></div>
+              <span class="video-detection-confidence">{{ box.confidence }}</span>
+            </div>
+          </div>
           <p v-if="!videoDimensions" class="video-placeholder">{{ state.videoState }}</p>
         </div>
         <dl class="live-metrics">

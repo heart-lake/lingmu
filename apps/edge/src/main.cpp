@@ -27,6 +27,7 @@ static void run_edge(const sigset_t& signals) {
     Camera camera(config.video().device, frames);
     const auto layout = camera.apply(config.video());
     DetectionRetPool detections;
+    DetectionPreviewBuffer preview_detections;
     RtpPacketPool packets;
     const auto output_fds = packets.set_pool(frames.buf_cnt(), MppEncoder::output_capacity(layout));
     MppEncoder encoder;
@@ -48,10 +49,12 @@ static void run_edge(const sigset_t& signals) {
             run_encoder(encoder, frames, encoder_consumer, packets, timeline, runtime);
         }),
         launch("detector", [&] {
-            run_inference(frames, detector_consumer, layout, detections, runtime);
+            run_inference(frames, detector_consumer, layout, detections, preview_detections, runtime);
         }),
         launch("control", [&] { run_control(detections, commands, runtime); }),
-        launch("server", [&] { run_server(packets, commands, timeline, runtime, monitor); }),
+        launch("server", [&] {
+            run_server(packets, commands, preview_detections, timeline, runtime, monitor);
+        }),
     };
 
     int signal;
@@ -63,6 +66,7 @@ static void run_edge(const sigset_t& signals) {
     for (auto& worker : workers)
         worker.join();
     detections.close();
+    preview_detections.close();
 }
 
 }  // namespace lingmu

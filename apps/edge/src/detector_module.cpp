@@ -9,7 +9,8 @@
 namespace lingmu {
 
 void run_inference(CamFramePool& frames, int consumer_id, const CamFrameMeta& layout,
-                   DetectionRetPool& detections, Runtime& runtime) {
+                   DetectionRetPool& detections, DetectionPreviewBuffer& preview_detections,
+                   Runtime& runtime) {
     const auto& config = Config::instance().detector();
     InferThreadPool pool(layout, {config});
 
@@ -31,7 +32,8 @@ void run_inference(CamFramePool& frames, int consumer_id, const CamFrameMeta& la
         for (const auto& [category, rect, score] : output.res)
             result.boxes.push_back({rect.left_upper_x, rect.left_upper_y,
                                     rect.right_lower_x + 1, rect.right_lower_y + 1, score});
-        detections.publish(std::move(result));
+        detections.publish(result);
+        preview_detections.publish(std::move(result));
     }
 
     spdlog::info("Detector stopped: processed={}", detections.completed_frames());
