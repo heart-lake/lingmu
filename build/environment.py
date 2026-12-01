@@ -8,14 +8,35 @@ import sys
 
 shells = [
     {
-        "name": "powershell",
+        "name": "powershell 7 注意必须是 7 不能是 5",
         "is": lambda: os.environ.get("PSModulePath") is not None,
-        "loading": r'function lingmu.py { & python.exe .\lingmu.py @args }; .\.venv\Scripts\Activate.ps1; $env:LINGMU_ENVIRONMENT=1'
+        "loading": r'''
+                    function .\lingmu.py { & python.exe .\lingmu.py @args };
+                    function lingmu.py { & python.exe .\lingmu.py @args };
+                    .\.venv\Scripts\Activate.ps1;
+                    $env:LINGMU_ENVIRONMENT=1
+                    '''
     },
     {
         "name": "bash",
         "is": lambda: "bash" in os.environ.get("SHELL", ""),
-        "loading": r'lingmu.py() { python ./lingmu.py "$@"; }; .\.venv\Scripts\activate; export LINGMU_ENVIRONMENT=1'
+        "loading": r'''
+                    function lingmu.py() { python ./lingmu.py "$@"; };
+                    .\.venv\Scripts\activate;
+                    export LINGMU_ENVIRONMENT=1
+                    '''
+    },
+    {
+        "name": "nu shell",
+        # 通过环境变量判断是否为 nu shell
+        "is": lambda: os.environ.get("NU_VERSION") is not None,
+        "loading": r'''
+                    powershell.exe;
+                    function .\lingmu.py { & python.exe .\lingmu.py @args };
+                    function lingmu.py { & python.exe .\lingmu.py @args };
+                    .\.venv\Scripts\Activate.ps1;
+                    $env:LINGMU_ENVIRONMENT=1
+                    '''
     }
 ]
 
