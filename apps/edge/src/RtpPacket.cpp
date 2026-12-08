@@ -63,6 +63,11 @@ int RtpPacketPool::water_level(std::size_t* capacity) const {
     return closed_ ? 0 : static_cast<int>(readers_.front().pending);
 }
 
+void RtpPacketPool::wait_for_data(std::chrono::milliseconds timeout) {
+    std::unique_lock<std::mutex> lock(mutex_);
+    changed_.wait_for(lock, timeout, [&] { return closed_ || readers_.front().pending != 0; });
+}
+
 void RtpPacketPool::input_get() {
     std::unique_lock<std::mutex> lock(mutex_);
     auto& slot = slots_[write_slot_];

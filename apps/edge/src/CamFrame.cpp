@@ -95,7 +95,7 @@ const CamFrame& CamFramePool::output_get(int consumer_id, std::uint32_t max_behi
         const int behind = cursor_distance(write_index_.load(std::memory_order_acquire), read);
         if (behind != 0) {
             if (static_cast<std::uint32_t>(behind) > max_behind_frames) {
-                const auto advanced = static_cast<std::int64_t>(read) + behind / 2;
+                const auto advanced = static_cast<std::int64_t>(read) + behind - 1;
                 read = static_cast<int>(advanced % cursor_modulus_);
                 // 回收方可处理被跳过的帧，当前帧仍由读游标保护。
                 read_index.store(read, std::memory_order_release);

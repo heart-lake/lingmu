@@ -1,6 +1,8 @@
 #pragma once
 
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -64,6 +66,10 @@ struct RtpAnchor {
 
 class RtpTimeline {
 public:
+    void request_keyframe() noexcept { keyframe_requested_.store(true, std::memory_order_relaxed); }
+    bool take_keyframe_request() noexcept {
+        return keyframe_requested_.exchange(false, std::memory_order_relaxed);
+    }
     void initialize(std::int64_t capture_us, std::uint32_t rtp_timestamp) {
         const std::lock_guard<std::mutex> lock(mutex_);
         if (!anchor_)
@@ -76,6 +82,7 @@ public:
 private:
     mutable std::mutex mutex_;
     std::optional<RtpAnchor> anchor_;
+    std::atomic<bool> keyframe_requested_{false};
 };
 
 // 单生产者，各消费者从编号 0 起独立按序读取。未归还的包会占用编码槽。
@@ -90,6 +97,7 @@ public:
     std::vector<int> set_pool(int buf_cnt, int len);
     // 默认消费者的待取包数，可同时读取以包计数的容量。
     int water_level(std::size_t* capacity = nullptr) const;
+    void wait_for_data(std::chrono::milliseconds timeout);
     std::size_t buf_cnt() const noexcept { return slots_.size(); }
 
     // 编码前等待下一个物理槽。空编码输出沿用本槽。

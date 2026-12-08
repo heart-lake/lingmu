@@ -1,6 +1,7 @@
 #include "mpp_encoder.h"
 #include "CamFrame.h"
 
+#include <algorithm>
 #include <mpp_frame.h>
 #include <mpp_meta.h>
 #include <rk_venc_cmd.h>
@@ -98,11 +99,39 @@ MppEncoder::~MppEncoder() {
         mpp_enc_cfg_deinit(settings_);
 }
 
+void MppEncoder::request_keyframe() {
+    api_->control(context_, MPP_ENC_SET_IDR_FRAME, nullptr);
+}
+
+static void draw_person_boxes(MppBuffer buffer, int stride, const std::vector<DetectionBox>& boxes) {
+    // YUYV 两个相邻像素共享色度。每个绿色边像素对以一次四字节写入完成。
+    constexpr std::uint32_t green = 150u | (64u << 8) | (150u << 16) | (32u << 24);
+    mpp_buffer_sync_begin(buffer);
+    auto* pixels = static_cast<std::uint8_t*>(mpp_buffer_get_ptr(buffer));
+    for (const auto& box : boxes) {
+        const int first = box.left / 2;
+        const int end = (box.right + 1) / 2;
+        for (int y = box.top; y < box.bottom; ++y) {
+            auto* row = reinterpret_cast<std::uint32_t*>(pixels + y * stride);
+            if (y < box.top + 2 || y >= box.bottom - 2)
+                std::fill(row + first, row + end, green);
+            else {
+                row[first] = green;
+                row[end - 1] = green;
+            }
+        }
+    }
+    mpp_buffer_sync_end(buffer);
+}
+
 const std::vector<NALUwithStartCode>& MppEncoder::encode_dma_buffer(
-    int fd, std::size_t capacity, std::size_t output_slot) {
+    int fd, std::size_t capacity, std::size_t output_slot, const std::vector<DetectionBox>& boxes) {
     const auto [entry, first_use] = input_buffers_.try_emplace(fd, nullptr);
     if (first_use)
         entry->second = import_dma_buffer(fd, capacity);
+
+    if (!boxes.empty())
+        draw_person_boxes(entry->second, mpp_frame_get_hor_stride(frame_), boxes);
 
     const auto output = output_buffers_[output_slot];
     MppPacket packet = nullptr;

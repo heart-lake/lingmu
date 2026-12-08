@@ -2,74 +2,53 @@
 
 #include "CamFrame.h"
 #include "config.h"
-#include "utils.h"
+#include "detection_result.h"
 
-#include <condition_variable>
+#include <array>
 #include <cstddef>
 #include <cstdint>
-#include <deque>
-#include <map>
-#include <mutex>
-#include <thread>
-#include <tuple>
+#include <im2d.hpp>
+#include <rknn_api.h>
+#include <unordered_map>
 #include <vector>
 
 namespace lingmu {
 
-struct InferTask{
-    // image
-    std::uint64_t cam_frame_idx;
-    int dma_buf_fd;
-    int len;
-    std::int64_t capture_timestamp_us = 0;
-
-    // 推理参数
-    int model_idx;
-    float conf_thresh;
-};
-
-struct InferRes{
-    std::uint64_t cam_frame_idx;
-    std::vector<std::tuple<int, Rect, float>> res;// 目标 id, 位置, 置信度
-    std::int64_t capture_timestamp_us = 0;
-};
-
-/**
- * @brief 推理线程池
- * @details input 将数据放入输入队列，并通过条件变量唤醒工作线程。
- * 工作线程处理后将结果放入输出缓冲，output 等待并取出指定帧的结果。
- */
-class InferThreadPool {
+// RKNN Model Zoo YOLOv8 INT8 三个检测尺度，每个尺度输出 DFL、分类和辅助评分。
+class YoloDetector final {
 public:
-    InferThreadPool(const CamFrameMeta& layout, std::vector<DetectorSettings> models);
-    ~InferThreadPool();
-    InferThreadPool(const InferThreadPool&) = delete;
-    InferThreadPool& operator=(const InferThreadPool&) = delete;
+    YoloDetector(const CamFrameMeta& layout, const DetectorSettings& config);
+    ~YoloDetector();
+    YoloDetector(const YoloDetector&) = delete;
+    YoloDetector& operator=(const YoloDetector&) = delete;
 
-    /**
-     * @brief 输入推理任务
-     * @param task 帧号唯一，原始 DMA-BUF 保留至 output 返回
-     */
-    void input(InferTask task);
-    /**
-     * @brief 输出推理结果
-     * @param cam_frame_idx 要输出的结果对应的 cam_frame_idx，如果输出缓冲中没有对应的结果，则阻塞等待
-     * @return InferRes
-     */
-    InferRes output(std::uint64_t cam_frame_idx);
+    // RGA 同步返回后即可回收摄像头帧，NPU 使用独立输入缓冲。
+    void prepare(const CamFrameBuf& frame);
+    DetectionResult detect(const CamFrameMeta& frame);
 
 private:
-    void work(std::size_t worker_index);
+    struct Output {
+        rknn_tensor_attr attr{};
+        rknn_tensor_mem* memory{};
+    };
+    struct Head {
+        Output distances, scores, score_sum;
+        std::array<float, 256> weights;
+        int threshold;
+    };
 
-    const CamFrameMeta layout_;
-    const std::vector<DetectorSettings> models_;
-    std::vector<std::thread> workers_;       // 工作线程
-    std::condition_variable cv_;            // 条件变量，用于唤醒工作线程
-    std::mutex mutex_;                      // 输入队列与输出缓冲共用的互斥锁
-    std::deque<InferTask> i_que_;             // 输入队列
-    std::map<std::uint64_t, InferRes> o_que_;  // 按 cam_frame_idx 保存结果
-    std::condition_variable output_ready_;
-    bool closed_ = false;
+    void bind_output(Output& output, std::uint32_t index);
+    void decode(const Head& head, std::vector<DetectionBox>& candidates) const;
+
+    CamFrameMeta layout_;
+    DetectorSettings config_;
+    rknn_context context_{};
+    rknn_tensor_mem* input_{};
+    rga_buffer_t destination_{};
+    std::unordered_map<int, rga_buffer_t> sources_;
+    im_rect content_{};
+    float scale_;
+    std::array<Head, 3> heads_;
 };
 
 }  // namespace lingmu

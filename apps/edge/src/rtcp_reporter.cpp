@@ -45,7 +45,7 @@ void RtcpReporter::record_sent(const std::byte* packet, std::size_t size, bool r
     }
 }
 
-std::vector<const rtc::binary*> RtcpReporter::retransmissions(const rtc::binary& feedback) const {
+std::vector<const rtc::binary*> RtcpReporter::retransmissions(const rtc::binary& feedback, bool& refresh) const {
     std::vector<const rtc::binary*> result;
     for (std::size_t offset = 0; offset < feedback.size();) {
         if (feedback.size() - offset < 4)
@@ -62,6 +62,8 @@ std::vector<const rtc::binary*> RtcpReporter::retransmissions(const rtc::binary&
                 return {};
             usable -= padding;
         }
+        if (type == 206 && ((flags & 31) == 1 || (flags & 31) == 4))
+            refresh = true;
         if (type == 205 && (flags & 31) == 1) {
             if (usable < 16 || (usable - 12) % 4 != 0)
                 return {};

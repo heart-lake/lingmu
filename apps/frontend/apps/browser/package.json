@@ -2,10 +2,7 @@
   "name": "browser",
   "description": "这个 APP 比较特殊, 由香橙派启运行以启动 http 服务, 使得用户可以通过浏览器访问",
   "scripts": {
-    "dev": "node index.js node_modules/lingmu-client-page/dist"
+    "dev": "node index.js"
   },
-  "type": "module",
-  "dependencies": {
-    "lingmu-client-page": "workspace:*"
-  }
+  "type": "module"
 }

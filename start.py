@@ -46,10 +46,13 @@ def stop_processes(processes):
 
 def main():
     edge_directory = ROOT / "apps" / "edge"
-    edge = edge_directory / "build" / "lingmu" / "edge"
+    edge = edge_directory / "build" / "release" / "edge"
+    if not edge.is_file():
+        edge = edge_directory / "build" / "lingmu" / "edge"
     pnpm = shutil.which("pnpm")
     if not edge.is_file() or not os.access(edge, os.X_OK):
-        print(f"请先构建 Edge：{edge}", file=sys.stderr)
+        print("请先在 apps/edge 执行 cmake --preset release 和 cmake --build --preset release",
+              file=sys.stderr)
         return 1
     if pnpm is None:
         print("找不到 pnpm，请先安装并加入 PATH。", file=sys.stderr)

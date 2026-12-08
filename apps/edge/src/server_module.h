@@ -1,12 +1,9 @@
 #pragma once
-#include "buffer_monitor.h"
-#include "manual_control_command.h"
 #include "RtpPacket.h"
 #include "runtime.h"
 
 namespace lingmu {
 
-void run_server(RtpPacketPool& packets, ManCtlCmdPool& commands,
-                RtpTimeline& timeline, Runtime& runtime, const PoolMonitor& monitor);
+void run_server(RtpPacketPool& packets, RtpTimeline& timeline, Runtime& runtime);
 
 }  // namespace lingmu

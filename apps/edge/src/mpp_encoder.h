@@ -1,6 +1,7 @@
 #pragma once
 
 #include "config.h"
+#include "detection_result.h"
 #include "RtpPacket.h"
 
 #include <cstddef>
@@ -27,9 +28,11 @@ public:
     void initialize(const VideoSettings& config, const CamFrameMeta& layout,
                     const std::vector<int>& output_fds);
     void log_info() const;
+    void request_keyframe();
     // 借用 fd 至本对象析构。取得完整帧后可归还采集槽。
     const std::vector<NALUwithStartCode>& encode_dma_buffer(
-        int fd, std::size_t capacity, std::size_t output_slot);
+        int fd, std::size_t capacity, std::size_t output_slot,
+        const std::vector<DetectionBox>& boxes = {});
 
 private:
     RK_S32 get_setting(const char* name) const;

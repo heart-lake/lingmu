@@ -10,11 +10,10 @@
 
 namespace lingmu {
 
-// 单个连接承载视频 Track、手动控制、时间计算和性能监控；所有方法由服务器线程调用。
+// 每个浏览器独立协商视频和可选的时间同步；服务器线程串行发送。
 class PeerConnection final {
 public:
-    PeerConnection(std::shared_ptr<NetworkEvents> events,
-                   std::function<void(const std::string&, std::int64_t)> control);
+    PeerConnection(std::shared_ptr<NetworkEvents> events, RtpTimeline& timeline);
     ~PeerConnection();
     PeerConnection(const PeerConnection&) = delete;
     PeerConnection& operator=(const PeerConnection&) = delete;
@@ -25,12 +24,10 @@ public:
     std::uint8_t playout_delay_id() const noexcept { return playout_delay_id_; }
     void end_session() noexcept;
     bool session_ended() const noexcept { return session_ended_; }
-    void consume_packet(const RtpPacket& packet, const RtpTimeline& timeline);
-    void tick(const RtpTimeline& timeline);
-    // 无序、零重传；尚未发送完的旧采样存在时跳过本次采样。
-    void send_buffer_levels(const std::string& message);
+    void consume_packet(const RtpPacket& packet);
+    void tick();
 private:
-    bool prepare_timing(const RtpTimeline& timeline);
+    bool prepare_timing();
     bool transport_closed() const;
     bool send_media(const std::byte* data, std::size_t size);
     void receive_feedback(rtc::message_variant data);
@@ -39,12 +36,10 @@ private:
     bool send_time_anchor(const RtpAnchor& anchor);
     std::shared_ptr<NetworkEvents> events_;
     std::function<void(const std::string&)> offer_handler_;
-    std::function<void(const std::string&, std::int64_t)> control_handler_;
+    RtpTimeline& timeline_;
     std::shared_ptr<rtc::PeerConnection> peer_;
     std::shared_ptr<rtc::Track> video_track_;
     std::uint8_t playout_delay_id_ = 0;
-    std::shared_ptr<rtc::DataChannel> manual_control_channel_;
-    std::shared_ptr<rtc::DataChannel> performance_monitor_channel_;
     std::shared_ptr<rtc::DataChannel> time_calculation_channel_;
     bool time_probe_answered_ = false;
     std::optional<std::uint32_t> time_completion_id_;

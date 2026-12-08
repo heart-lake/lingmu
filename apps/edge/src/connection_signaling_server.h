@@ -1,39 +1,34 @@
 #pragma once
-#include "network_events.h"
-#include <cstdint>
-#include <functional>
-#include <memory>
-#include <string>
+#include "peer_connection.h"
+#include <list>
 #include <rtc/websocket.hpp>
 #include <rtc/websocketserver.hpp>
 
 namespace lingmu {
 
-// WebSocket 回调投递到服务器事件队列，无额外业务线程。
+// 每个网页独立维护信令、RTC 状态和回调队列，共享同一条编码视频流。
 class ConnectionSignalingServer final {
 public:
-    ConnectionSignalingServer(std::shared_ptr<NetworkEvents> events,
-                              std::function<void()> request,
-                              std::function<void(const std::string&)> answer,
-                              std::function<void()> closed);
+    ConnectionSignalingServer(const std::string& bind_address, std::uint16_t port, RtpTimeline& timeline);
     ~ConnectionSignalingServer();
-    ConnectionSignalingServer(const ConnectionSignalingServer&) = delete;
-    ConnectionSignalingServer& operator=(const ConnectionSignalingServer&) = delete;
-    void listen(const std::string& bind_address, std::uint16_t port);
-    std::uint16_t port() const;
-    void send_offer(const std::string& sdp);
+    void dispatch();
+    std::uint8_t playout_delay_id() const;
+    void send(const RtpPacket& packet);
+
 private:
-    void accept(std::shared_ptr<rtc::WebSocket> socket);
-    void receive(rtc::message_variant data);
-    void finish();
-    bool socket_closed() const;
-    std::shared_ptr<NetworkEvents> events_;
-    std::function<void()> request_;
-    std::function<void(const std::string&)> answer_;
-    std::function<void()> closed_handler_;
-    bool closed_ = false;
-    std::unique_ptr<rtc::WebSocketServer> server_;
-    std::shared_ptr<rtc::WebSocket> socket_;
+    struct Viewer {
+        Viewer(std::shared_ptr<rtc::WebSocket> connection, RtpTimeline& timeline);
+        ~Viewer();
+        void receive(rtc::message_variant data);
+        std::shared_ptr<rtc::WebSocket> socket;
+        std::shared_ptr<NetworkEvents> events = std::make_shared<NetworkEvents>();
+        PeerConnection peer;
+    };
+
+    std::shared_ptr<NetworkEvents> events_ = std::make_shared<NetworkEvents>();
+    RtpTimeline& timeline_;
+    std::list<Viewer> viewers_;
+    rtc::WebSocketServer server_;
 };
 
 }  // namespace lingmu

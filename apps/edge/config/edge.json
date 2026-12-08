@@ -21,8 +21,8 @@
     }
   },
   "detector": {
-    "confidence_threshold": 0.8,
-    "max_behind_frames": 4,
+    "confidence_threshold": 0.25,
+    "max_behind_frames": 1,
     "model": "assets/models/yolov8n_i8.rknn",
     "nms_threshold": 0.45,
     "target": "person"
@@ -34,7 +34,7 @@
     "fps": 30,
     "gop": 30,
     "height": 480,
-    "max_behind_frames": 4,
+    "max_behind_frames": 1,
     "rotation": 180,
     "width": 640
   },

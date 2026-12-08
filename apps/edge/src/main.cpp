@@ -1,11 +1,9 @@
 #include "camera.h"
 #include "capture_module.h"
 #include "config.h"
-#include "controller_module.h"
 #include "detector_module.h"
 #include "encoder_module.h"
 #include "logging.h"
-#include "manual_control_command.h"
 #include "mpp_encoder.h"
 #include "server_module.h"
 
@@ -32,8 +30,6 @@ static void run_edge(const sigset_t& signals) {
     MppEncoder encoder;
     encoder.initialize(config.video(), layout, output_fds);
     encoder.log_info();
-    ManCtlCmdPool commands;
-    const PoolMonitor monitor{frames, packets, detections, commands};
     RtpTimeline timeline;
     Runtime runtime;
     const auto launch = [](const char* name, auto task) {
@@ -45,13 +41,12 @@ static void run_edge(const sigset_t& signals) {
     std::array workers{
         launch("capture", [&] { run_capture(camera, runtime); }),
         launch("encoder", [&] {
-            run_encoder(encoder, frames, encoder_consumer, packets, timeline, runtime);
+            run_encoder(encoder, frames, encoder_consumer, packets, timeline, detections, runtime);
         }),
         launch("detector", [&] {
             run_inference(frames, detector_consumer, layout, detections, runtime);
         }),
-        launch("control", [&] { run_control(detections, commands, runtime); }),
-        launch("server", [&] { run_server(packets, commands, timeline, runtime, monitor); }),
+        launch("server", [&] { run_server(packets, timeline, runtime); }),
     };
 
     int signal;
@@ -59,10 +54,9 @@ static void run_edge(const sigset_t& signals) {
     runtime.stop();
     frames.close();
     packets.close();
-    commands.close();
+    detections.close();
     for (auto& worker : workers)
         worker.join();
-    detections.close();
 }
 
 }  // namespace lingmu

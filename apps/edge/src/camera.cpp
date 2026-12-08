@@ -4,6 +4,7 @@
 #include <fcntl.h>
 #include <im2d.hpp>
 #include <linux/dma-heap.h>
+#include <poll.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
 
@@ -107,16 +108,15 @@ void Camera::start() {
 void Camera::output_block() {
     queue_recycled_frames();
 
+    pollfd camera{fd_, POLLIN, 0};
+    ::poll(&camera, 1, 20);
+    if (!(camera.revents & POLLIN))
+        return;
+
     v4l2_buffer captured{};
     captured.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     captured.memory = V4L2_MEMORY_DMABUF;
-    // 驱动出队时才填入槽位对应的 fd。
-    captured.m.fd = -1;
     ::ioctl(fd_, VIDIOC_DQBUF, &captured);
-    if (captured.m.fd == -1) {
-        ::usleep(1000);
-        return;
-    }
 
     if (!rotation_slots_.empty()) {
         const auto& slot = rotation_slots_[captured.index];

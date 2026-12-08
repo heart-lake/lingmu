@@ -186,11 +186,7 @@ importers:
         specifier: ^8.6.2
         version: 8.6.2(supports-color@7.2.0)
 
-  apps/browser:
-    dependencies:
-      lingmu-client-page:
-        specifier: workspace:*
-        version: link:../../packages/lingmu_client_page
+  apps/browser: {}
 
   apps/windows:
     devDependencies:

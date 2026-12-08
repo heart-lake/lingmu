@@ -1,12 +1,9 @@
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
+import { networkInterfaces } from "node:os";
 
-// 启动时指定网页目录，首页和 JavaScript 模块都从这里读取。
-if (!process.argv[2]) {
-  throw new Error("用法: node index.js <网页目录>");
-}
-const webRoot = fs.realpathSync(process.argv[2]);
+const webRoot = fs.realpathSync(process.argv[2] ?? path.join(import.meta.dirname, "public"));
 if (!fs.statSync(webRoot).isDirectory()) {
   throw new Error("启动参数必须是网页目录");
 }
@@ -80,5 +77,9 @@ const http_server = http.createServer(async (request, response) => {
   }
 });
 
-http_server.listen(8080, "0.0.0.0");
-console.log("点击 http://192.168.31.2:8080");
+http_server.listen(8080, "0.0.0.0", () => {
+  for (const address of networkInterfaces().wlan0 ?? []) {
+    if (address.family === "IPv4")
+      console.log(`摄像头预览 http://${address.address}:8080/`);
+  }
+});

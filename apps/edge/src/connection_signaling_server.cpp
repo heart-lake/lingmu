@@ -2,74 +2,54 @@
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
 #include <utility>
-#include <variant>
 
 namespace lingmu {
 
-ConnectionSignalingServer::ConnectionSignalingServer(
-    std::shared_ptr<NetworkEvents> events,
-    std::function<void()> request,
-    std::function<void(const std::string&)> answer,
-    std::function<void()> closed)
-    : events_(std::move(events)), request_(std::move(request)), answer_(std::move(answer)),
-      closed_handler_(std::move(closed)) {}
+static rtc::WebSocketServer::Configuration listen_on(const std::string& address, std::uint16_t port) {
+    rtc::WebSocketServer::Configuration configuration;
+    configuration.bindAddress = address;
+    configuration.port = port;
+    return configuration;
+}
+
+ConnectionSignalingServer::ConnectionSignalingServer(const std::string& bind_address, std::uint16_t port,
+                                                   RtpTimeline& timeline)
+    : timeline_(timeline), server_(listen_on(bind_address, port)) {
+    server_.onClient([this, events = events_](std::shared_ptr<rtc::WebSocket> socket) {
+        events->post([this, socket = std::move(socket)]() mutable {
+            viewers_.emplace_back(std::move(socket), timeline_);
+        });
+    });
+    spdlog::info("Preview signaling listening on {}:{}", bind_address, server_.port());
+}
 
 ConnectionSignalingServer::~ConnectionSignalingServer() {
     events_->close();
-    if (server_)
-        server_->onClient(nullptr);
-    if (socket_)
-        socket_->resetCallbacks();
-    if (socket_)
-        socket_->close();
-    if (server_)
-        server_->stop();
+    server_.onClient(nullptr);
+    server_.stop();
 }
 
-void ConnectionSignalingServer::listen(const std::string& bind_address, std::uint16_t port) {
-    rtc::WebSocketServer::Configuration configuration;
-    configuration.bindAddress = bind_address;
-    configuration.port = port;
-    server_ = std::make_unique<rtc::WebSocketServer>(configuration);
-    server_->onClient([this, events = events_](std::shared_ptr<rtc::WebSocket> socket) {
-        events->post([this, socket = std::move(socket)]() mutable { accept(std::move(socket)); });
+ConnectionSignalingServer::Viewer::Viewer(std::shared_ptr<rtc::WebSocket> connection, RtpTimeline& timeline)
+    : socket(std::move(connection)), peer(events, timeline) {
+    peer.set_offer_handler([this](const std::string& sdp) {
+        if (socket->isOpen())
+            socket->send(nlohmann::json{{"type", "offer"}, {"sdp", sdp}}.dump());
     });
-    spdlog::info("Connection signaling server listening on {}:{}", bind_address, server_->port());
-}
-
-std::uint16_t ConnectionSignalingServer::port() const {
-    return server_ ? server_->port() : 0;
-}
-
-void ConnectionSignalingServer::accept(std::shared_ptr<rtc::WebSocket> socket) {
-    if (socket_)
-        return;
-    socket_ = std::move(socket);
-    socket_->onMessage([this, events = events_](rtc::message_variant data) {
-        events->post([this, data = std::move(data)]() mutable { receive(std::move(data)); });
+    socket->onMessage([this, queue = events](rtc::message_variant data) {
+        queue->post([this, data = std::move(data)]() mutable { receive(std::move(data)); });
     });
-    socket_->onClosed([this, events = events_] {
-        events->post([this] { finish(); });
+    socket->onClosed([this, queue = events] {
+        queue->post([this] { peer.end_session(); });
     });
 }
 
-void ConnectionSignalingServer::finish() {
-    if (closed_)
-        return;
-    closed_ = true;
-    closed_handler_();
+ConnectionSignalingServer::Viewer::~Viewer() {
+    events->close();
+    socket->resetCallbacks();
+    socket->close();
 }
 
-bool ConnectionSignalingServer::socket_closed() const {
-    return closed_ || (socket_ && (socket_->readyState() == rtc::WebSocket::State::Closing ||
-                                   socket_->readyState() == rtc::WebSocket::State::Closed));
-}
-
-void ConnectionSignalingServer::receive(rtc::message_variant data) {
-    if (socket_closed()) {
-        finish();
-        return;
-    }
+void ConnectionSignalingServer::Viewer::receive(rtc::message_variant data) {
     const auto* text = std::get_if<std::string>(&data);
     if (!text)
         return;
@@ -77,25 +57,37 @@ void ConnectionSignalingServer::receive(rtc::message_variant data) {
     const auto type = message.find("type");
     if (type == message.end())
         return;
-    if (*type == "request") {
-        request_();
-        return;
-    }
+    if (*type == "request")
+        peer.start_offer();
     const auto sdp = message.find("sdp");
-    if (*type == "answer" && sdp != message.end() && sdp->is_string()) {
-        const auto& description = sdp->get_ref<const std::string&>();
-        if (description.find_first_not_of(" \r\n\t") != std::string::npos)
-            answer_(description);
-    }
+    if (*type == "answer" && sdp != message.end() && sdp->is_string())
+        peer.apply_answer(sdp->get_ref<const std::string&>());
 }
 
-void ConnectionSignalingServer::send_offer(const std::string& sdp) {
-    if (socket_closed()) {
-        finish();
-        return;
+void ConnectionSignalingServer::dispatch() {
+    events_->dispatch();
+    viewers_.remove_if([](Viewer& viewer) {
+        viewer.events->dispatch();
+        viewer.peer.tick();
+        return viewer.peer.session_ended() || viewer.socket->isClosed();
+    });
+}
+
+std::uint8_t ConnectionSignalingServer::playout_delay_id() const {
+    std::uint8_t id = 0;
+    for (const auto& viewer : viewers_) {
+        if (!viewer.peer.is_connected())
+            continue;
+        id = viewer.peer.playout_delay_id();
+        if (id == 0)
+            break;
     }
-    if (socket_ && socket_->isOpen())
-        socket_->send(nlohmann::json{{"type", "offer"}, {"sdp", sdp}}.dump());
+    return id;
+}
+
+void ConnectionSignalingServer::send(const RtpPacket& packet) {
+    for (auto& viewer : viewers_)
+        viewer.peer.consume_packet(packet);
 }
 
 }  // namespace lingmu

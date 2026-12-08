@@ -9,6 +9,18 @@
         "CMAKE_BUILD_TYPE": "Debug",
         "BUILD_TESTING": true
       }
+    },
+    {
+      "name": "release",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "BUILD_TESTING": true
+      },
+      "environment": {
+        "PATH": "/usr/bin:$penv{PATH}"
+      }
     }
   ],
   "buildPresets": [
@@ -16,12 +28,24 @@
       "name": "debug",
       "configurePreset": "debug",
       "jobs": 8
+    },
+    {
+      "name": "release",
+      "configurePreset": "release",
+      "jobs": 8
     }
   ],
   "testPresets": [
     {
       "name": "debug",
       "configurePreset": "debug",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "release",
+      "configurePreset": "release",
       "output": {
         "outputOnFailure": true
       }

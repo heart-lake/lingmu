@@ -45,9 +45,8 @@ std::uint8_t negotiated_playout_delay(const rtc::Description& answer, const std:
 }
 }  // namespace
 
-PeerConnection::PeerConnection(std::shared_ptr<NetworkEvents> events,
-    std::function<void(const std::string&, std::int64_t)> control)
-    : events_(std::move(events)), control_handler_(std::move(control)) {}
+PeerConnection::PeerConnection(std::shared_ptr<NetworkEvents> events, RtpTimeline& timeline)
+    : events_(std::move(events)), timeline_(timeline) {}
 
 PeerConnection::~PeerConnection() {
     events_->close();
@@ -55,18 +54,10 @@ PeerConnection::~PeerConnection() {
         peer_->resetCallbacks();
     if (video_track_)
         video_track_->resetCallbacks();
-    if (manual_control_channel_)
-        manual_control_channel_->resetCallbacks();
-    if (performance_monitor_channel_)
-        performance_monitor_channel_->resetCallbacks();
     if (time_calculation_channel_)
         time_calculation_channel_->resetCallbacks();
     if (video_track_)
         video_track_->close();
-    if (manual_control_channel_)
-        manual_control_channel_->close();
-    if (performance_monitor_channel_)
-        performance_monitor_channel_->close();
     if (time_calculation_channel_)
         time_calculation_channel_->close();
     if (peer_)
@@ -115,18 +106,6 @@ void PeerConnection::start_offer() {
     });
     video_track_->onClosed([this, events = events_] { events->post([this] { end_session(); }); });
 
-    manual_control_channel_ = peer_->createDataChannel("control");
-    manual_control_channel_->onMessage([this, events = events_](rtc::message_variant data) {
-        const auto received_us = network_monotonic_us();
-        events->post([this, data = std::move(data), received_us] {
-            if (session_ended_)
-                return;
-            if (const auto* text = std::get_if<std::string>(&data))
-                control_handler_(*text, received_us);
-        });
-    });
-    manual_control_channel_->onClosed([this, events = events_] { events->post([this] { end_session(); }); });
-
     time_calculation_channel_ = peer_->createDataChannel("time_sync");
     time_calculation_channel_->onMessage([this, events = events_](rtc::message_variant data) {
         const auto received_us = network_monotonic_us();
@@ -134,17 +113,8 @@ void PeerConnection::start_offer() {
             receive_time_calculation(std::move(data), received_us);
         });
     });
-    time_calculation_channel_->onClosed([this, events = events_] {
-        events->post([this] { end_session(); });
-    });
-
-    rtc::DataChannelInit performance_options;
-    performance_options.reliability.unordered = true;
-    performance_options.reliability.maxRetransmits = 0;
-    performance_monitor_channel_ = peer_->createDataChannel("性能监控", performance_options);
-    performance_monitor_channel_->onClosed([this, events = events_] { events->post([this] { end_session(); }); });
     peer_->setLocalDescription(rtc::Description::Type::Offer);
-    spdlog::info("PeerConnection created: control, H.264 video, time_sync and 性能监控");
+    spdlog::info("Browser requested live preview");
 }
 
 void PeerConnection::apply_answer(const std::string& sdp) {
@@ -167,10 +137,7 @@ bool PeerConnection::transport_closed() const {
     if (peer_ && (peer_->state() == rtc::PeerConnection::State::Closed ||
                   peer_->state() == rtc::PeerConnection::State::Disconnected))
         return true;
-    return (video_track_ && video_track_->isClosed()) ||
-        (manual_control_channel_ && manual_control_channel_->isClosed()) ||
-        (time_calculation_channel_ && time_calculation_channel_->isClosed()) ||
-        (performance_monitor_channel_ && performance_monitor_channel_->isClosed());
+    return video_track_ && video_track_->isClosed();
 }
 
 bool PeerConnection::send_media(const std::byte* data, std::size_t size) {
@@ -246,23 +213,25 @@ bool PeerConnection::send_time_anchor(const RtpAnchor& anchor) {
     return true;
 }
 
-bool PeerConnection::prepare_timing(const RtpTimeline& timeline) {
+bool PeerConnection::prepare_timing() {
     if (transport_closed()) {
         end_session();
         return false;
     }
-    if (!connected_ || !video_track_ || !video_track_->isOpen() || !time_completion_id_)
+    if (!connected_ || !video_track_ || !video_track_->isOpen())
         return false;
-    const auto anchor = timeline.anchor();
+    if (reports_)
+        return true;
+    const auto anchor = timeline_.anchor();
     if (!anchor)
         return false;
-    if (!reports_)
-        reports_.emplace(*anchor);
+    reports_.emplace(*anchor);
+    timeline_.request_keyframe();
     return true;
 }
 
-void PeerConnection::consume_packet(const RtpPacket& packet, const RtpTimeline& timeline) {
-    if (!prepare_timing(timeline)) {
+void PeerConnection::consume_packet(const RtpPacket& packet) {
+    if (!prepare_timing()) {
         expected_sequence_.reset();
         waiting_keyframe_ = true;
         return;
@@ -276,15 +245,10 @@ void PeerConnection::consume_packet(const RtpPacket& packet, const RtpTimeline& 
     if (waiting_keyframe_) {
         if (!packet.frame_start || !packet.keyframe)
             return;
-        if (!time_anchor_sent_) {
-            auto anchor = *timeline.anchor();
-            anchor.capture_timestamp_us = packet.capture_timestamp_us;
-            anchor.rtp_timestamp = ntohl(packet.timestamp);
-            if (!send_time_anchor(anchor))
-                return;
-        }
         waiting_keyframe_ = false;
     }
+    if (packet.frame_start && time_completion_id_ && !time_anchor_sent_)
+        send_time_anchor({kVideoSsrc, packet.capture_timestamp_us, ntohl(packet.timestamp), kVideoClockRate});
     if (!send_media(packet.data, packet.size)) {
         waiting_keyframe_ = true;
         return;
@@ -300,27 +264,19 @@ void PeerConnection::receive_feedback(rtc::message_variant data) {
     const auto* feedback = std::get_if<rtc::binary>(&data);
     if (!feedback || !reports_)
         return;
-    for (const auto* packet : reports_->retransmissions(*feedback)) {
+    bool refresh = false;
+    const auto retransmissions = reports_->retransmissions(*feedback, refresh);
+    if (refresh)
+        timeline_.request_keyframe();
+    for (const auto* packet : retransmissions) {
         if (!send_media(packet->data(), packet->size()))
             return;
         reports_->record_sent(packet->data(), packet->size(), false);
     }
 }
 
-void PeerConnection::send_buffer_levels(const std::string& message) {
-    if (!connected_ || session_ended_ || !performance_monitor_channel_)
-        return;
-    if (transport_closed()) {
-        end_session();
-        return;
-    }
-    if (!performance_monitor_channel_->isOpen() || performance_monitor_channel_->bufferedAmount() != 0)
-        return;
-    performance_monitor_channel_->send(message);
-}
-
-void PeerConnection::tick(const RtpTimeline& timeline) {
-    if (!prepare_timing(timeline) || !sent_video_)
+void PeerConnection::tick() {
+    if (!prepare_timing() || !sent_video_)
         return;
     const auto now_us = network_monotonic_us();
     if (last_report_us_ != 0 && now_us - last_report_us_ < 1000000)
