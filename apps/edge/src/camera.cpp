@@ -53,8 +53,8 @@ void Camera::prepare_rotation() {
 
 /**
  * @brief 应用视频采集配置
- * 
- * @param config 
+ *
+ * @param config
  */
 CamFrameMeta Camera::apply(const VideoSettings& config) {
     // 配置采集格式和帧率
@@ -92,7 +92,7 @@ CamFrameMeta Camera::apply(const VideoSettings& config) {
 
 /**
  * @brief 开始视频流
- * 
+ *
  */
 void Camera::start() {
     const int type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
@@ -102,7 +102,7 @@ void Camera::start() {
 
 /**
  * @brief 回收已用完的缓冲区，并尝试取一帧发布到 CamFramePool
- * 
+ *
  */
 void Camera::output_block() {
     queue_recycled_frames();
