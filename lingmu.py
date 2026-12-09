@@ -1,5 +1,5 @@
 """
-lingmu 工程的构建系统
+lingmu 工程的构建系统(wrapper)
 
 经典用法是
 lingmu.py --tool cmd --app(-a) <app_name> <在该 app 目录下执行的 cli 命令>

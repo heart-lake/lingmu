@@ -22,6 +22,7 @@ shells = [
         "is": lambda: "bash" in os.environ.get("SHELL", ""),
         "loading": r'''
                     function lingmu.py() { python ./lingmu.py "$@"; };
+                    function lm.py() { python ./lingmu.py "$@"; };
                     source .venv/bin/activate;
                     export LINGMU_ENVIRONMENT=1
                     '''
@@ -44,7 +45,7 @@ def check() -> bool:
     if os.environ.get("LINGMU_ENVIRONMENT") == "1":
         return True
     print("环境未加载")
-    print('若未创建 Python 虚拟环境, 请先执行 "python3 -m venv .venv" 创建虚拟环境')
+    print("如果未创建虚拟环境和安装依赖，请使用 uv sync")
     print("目前已支持以下 shell 环境:")
     for shell in shells:
         print(f"  - {shell['name']}")
@@ -52,4 +53,5 @@ def check() -> bool:
         if shell["is"]():
             print(f"目前使用的可能是 {shell['name']}, 若确实是, 请在该环境中执行以下命令加载环境:")
             print("    " + shell["loading"])
+    print("注意, 一旦加载环境, 此终端就不能再退出该环境, 除非关闭终端或新开一个终端")
     return False
