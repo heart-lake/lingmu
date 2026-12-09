@@ -22,7 +22,7 @@ shells = [
         "is": lambda: "bash" in os.environ.get("SHELL", ""),
         "loading": r'''
                     function lingmu.py() { python ./lingmu.py "$@"; };
-                    .\.venv\Scripts\activate;
+                    source .venv/bin/activate;
                     export LINGMU_ENVIRONMENT=1
                     '''
     },
@@ -43,7 +43,8 @@ shells = [
 def check() -> bool:
     if os.environ.get("LINGMU_ENVIRONMENT") == "1":
         return True
-    print("环境未加载.")
+    print("环境未加载")
+    print('若未创建 Python 虚拟环境, 请先执行 "python3 -m venv .venv" 创建虚拟环境')
     print("目前已支持以下 shell 环境:")
     for shell in shells:
         print(f"  - {shell['name']}")
