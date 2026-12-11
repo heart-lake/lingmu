@@ -1,3 +1,5 @@
+#!/usr/bin/env python3
+
 """
 lingmu 工程的构建系统(wrapper)
 
