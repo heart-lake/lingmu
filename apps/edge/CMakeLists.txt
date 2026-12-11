@@ -150,7 +150,7 @@ set_target_properties(Rknpu2::Runtime
 # add_subdirectory(third_party/libdatachannel EXCLUDE_FROM_ALL)
 
 # 优先尝试已安装的 libdatachannel
-find_package(LibDataChannel)
+find_package(LibDataChannel QUIET)
 if(NOT LibDataChannel_FOUND)
     # 如果没有安装, 则从 GitHub 上下载源码并编译
     message(STATUS "LibDataChannel not found, fetching from GitHub...")
